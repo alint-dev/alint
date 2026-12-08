@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { createTools, DEFAULT_IGNORE_PATTERNS } from './index'
+import { createTools, DEFAULT_IGNORE_PATTERNS, listFiles } from './index'
 
 async function createProject(): Promise<{ cwd: string, outsidePath: string }> {
   const root = await mkdtemp(join(tmpdir(), 'alint-tools-fs-'))
@@ -140,5 +140,49 @@ describe('createTools', () => {
 
     expect(listed).toContain('src/beta/keep.txt')
     expect(listed).not.toContain('src/alpha/keep.txt')
+  })
+
+  it('rejects directory arguments outside the project root for list and search tools', async () => {
+    const { cwd, outsidePath } = await createProject()
+    const outsideDir = dirname(outsidePath)
+
+    await expect(toolNamed(cwd, 'list_files').execute({ directory: '..' })).rejects.toThrow(/outside the project root/i)
+    await expect(toolNamed(cwd, 'list_files').execute({ directory: '/' })).rejects.toThrow(/outside the project root/i)
+    await expect(toolNamed(cwd, 'list_files').execute({ directory: outsideDir })).rejects.toThrow(/outside the project root/i)
+    await expect(toolNamed(cwd, 'search_files').execute({ directory: '..', query: 'outside' })).rejects.toThrow(/outside the project root/i)
+    await expect(toolNamed(cwd, 'search_in_files').execute({ directory: '..', query: 'outside' })).rejects.toThrow(/outside the project root/i)
+  })
+
+  it('rejects glob patterns that escape the project root', async () => {
+    const { cwd, outsidePath } = await createProject()
+
+    await expect(toolNamed(cwd, 'list_files').execute({ patterns: '../*.txt' })).rejects.toThrow(/pattern.*outside|relative/i)
+    await expect(toolNamed(cwd, 'list_files').execute({ patterns: outsidePath })).rejects.toThrow(/pattern.*outside|relative/i)
+    await expect(toolNamed(cwd, 'search_files').execute({ patterns: '../**/*.txt', query: 'outside' })).rejects.toThrow(/pattern.*outside|relative/i)
+    await expect(toolNamed(cwd, 'search_in_files').execute({
+      patterns: [outsidePath],
+      query: 'outside',
+    })).rejects.toThrow(/pattern.*outside|relative/i)
+  })
+
+  it('does not follow symlinks that point outside the project root', async () => {
+    const { cwd, outsidePath } = await createProject()
+    const outsideDir = dirname(outsidePath)
+
+    await symlink(outsideDir, join(cwd, 'src/escape-link'))
+
+    const listed = String(await toolNamed(cwd, 'list_files').execute({ patterns: '**/*.txt' }))
+
+    expect(listed).toContain('src/alpha/keep.txt')
+    expect(listed).not.toContain('outside.txt')
+  })
+
+  it('applies DEFAULT_IGNORE_PATTERNS in listFiles when ignore is omitted', async () => {
+    const { cwd } = await createProject()
+
+    const listed = await listFiles(cwd, { patterns: '**/*.txt' })
+
+    expect(listed.some(path => path.endsWith('src/alpha/keep.txt'))).toBe(true)
+    expect(listed.some(path => path.endsWith('vendor/generated/ignored.txt'))).toBe(false)
   })
 })

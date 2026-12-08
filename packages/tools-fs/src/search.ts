@@ -1,9 +1,9 @@
 import type { ListFilesOptions } from './list'
 
 import { readFile } from 'node:fs/promises'
-import { relative, resolve } from 'node:path'
+import { relative } from 'node:path'
 
-import { listFiles } from './list'
+import { listFiles, resolveContainedDirectory } from './list'
 
 const maxSearchResults = 24
 const maxSearchBytesPerFile = 200_000
@@ -15,7 +15,7 @@ export interface SearchOptions extends ListFilesOptions {
 export async function searchFiles(cwd: string, query: string, options: SearchOptions = {}): Promise<string> {
   // Scope the walk to `directory` when given, but keep reported paths relative to
   // `cwd` so callers see stable project-root paths regardless of the search root.
-  const root = resolve(cwd, options.directory ?? '.')
+  const root = resolveContainedDirectory(cwd, options.directory)
   const files = await listFiles(root, options)
 
   return files
@@ -26,7 +26,7 @@ export async function searchFiles(cwd: string, query: string, options: SearchOpt
 }
 
 export async function searchInFiles(cwd: string, query: string, options: SearchOptions = {}): Promise<string> {
-  const root = resolve(cwd, options.directory ?? '.')
+  const root = resolveContainedDirectory(cwd, options.directory)
   const files = await listFiles(root, options)
   const snippets: string[] = []
 
