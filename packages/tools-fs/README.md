@@ -4,9 +4,9 @@ Shared filesystem `AgentTool`s for alint plugins whose rules let an agent explor
 `createTools(cwd, options?)` returns four tools, all reporting paths relative to `cwd`:
 
 - `read_file` — read a UTF-8 file (path relative to `cwd` or absolute).
-- `list_files` — list files, with optional glob `patterns`, `ignore`, and `directory`.
-- `search_files` — match file paths by substring.
-- `search_in_files` — match file contents, returning `path:line: snippet` lines.
+- `list_files` — list files within `cwd`, with optional relative glob `patterns`, `ignore`, and `directory` (symlinks are not followed).
+- `search_files` — match file paths within `cwd` by substring.
+- `search_in_files` — match file contents within `cwd`, returning `path:line: snippet` lines.
 
 ## Usage
 

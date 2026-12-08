@@ -2,9 +2,9 @@ import type { AgentTool } from '@alint-js/core/agent'
 
 import type { SearchOptions } from './search'
 
-import { relative, resolve } from 'node:path'
+import { relative } from 'node:path'
 
-import { DEFAULT_IGNORE_PATTERNS, listFiles, toStringArray } from './list'
+import { DEFAULT_IGNORE_PATTERNS, listFiles, resolveContainedDirectory, toStringArray } from './list'
 import { readFile } from './read'
 import { searchFiles, searchInFiles } from './search'
 
@@ -39,7 +39,7 @@ export function createTools(cwd: string, options: CreateToolsOptions = {}): Agen
       description: 'List files under a directory with optional glob patterns and ignore patterns.',
       execute: async (input) => {
         const listOptions = getListOptions(input, baseIgnore)
-        const dir = resolve(cwd, listOptions.directory ?? '.')
+        const dir = resolveContainedDirectory(cwd, listOptions.directory)
         const files = await listFiles(dir, listOptions)
 
         return files.map(path => relative(cwd, path)).join('\n')
