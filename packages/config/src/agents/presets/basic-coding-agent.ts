@@ -13,7 +13,7 @@ import { parse } from 'valibot'
 import { declarativeFindingResponseSchema } from '../../plugins/declarative/types'
 import { reportDeclarativeFindings } from './basic-structured'
 
-const maxAgentSteps = 8
+const maxAgentSteps = 50
 const maxFinalizationSteps = 2
 const reportFindingsToolName = 'report_findings'
 

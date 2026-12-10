@@ -177,16 +177,16 @@ describe('basic-coding-agent declarative preset', () => {
       ],
     })
 
-    expect(seen).toHaveLength(9)
-    expect(seen[8].tools.map(tool => tool.function.name)).toEqual(['report_findings'])
-    expect(seen[8].input.at(-1)).toMatchObject({
+    expect(seen).toHaveLength(51)
+    expect(seen[50].tools.map(tool => tool.function.name)).toEqual(['report_findings'])
+    expect(seen[50].input.at(-1)).toMatchObject({
       content: expect.stringContaining('Tool exploration budget reached'),
       role: 'user',
       type: 'message',
     })
     expect(result).toEqual({
       findings: report.findings,
-      usage: { inputTokens: 13, outputTokens: 13, totalTokens: 26 },
+      usage: { inputTokens: 55, outputTokens: 55, totalTokens: 110 },
     })
   })
 
