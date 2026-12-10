@@ -147,22 +147,14 @@ describe('basic-coding-agent declarative preset', () => {
     expect(result.findings).toEqual(report.findings)
   })
 
-  it('forces a report_findings finalization step when exploration exhausts maxAgentSteps', async () => {
-    const report = {
-      findings: [
-        { filePath: 'src/main.ts', line: 1, message: 'found after budget' },
-      ],
-    }
-    const seen: RunnerContext[] = []
-    const runner: Runner = async (context) => {
-      seen.push(context)
-      if (context.tools.length === 1 && context.tools[0].function.name === 'report_findings') {
-        return callTool('report_findings', 'call-final', report, { inputTokens: 5, outputTokens: 5, totalTokens: 10 })
-      }
-      return callTool('read_file', `call-read-${seen.length}`, { path: 'src/other.ts' }, { inputTokens: 1, outputTokens: 1, totalTokens: 2 })
+  it('fails loudly with step count and last tool when exploration exhausts maxAgentSteps', async () => {
+    let calls = 0
+    const runner: Runner = async () => {
+      calls += 1
+      return callTool('read_file', `call-read-${calls}`, { path: 'src/other.ts' })
     }
 
-    const result = await createCodingAgent(model, runner).run({
+    await expect(createCodingAgent(model, runner).run({
       cwd: '/repo',
       instruction: 'Review.',
       sourceText: 'const value = 1',
@@ -175,19 +167,9 @@ describe('basic-coding-agent declarative preset', () => {
           parameters: { type: 'object' },
         },
       ],
-    })
+    })).rejects.toThrow('basic-coding-agent stopped without calling report_findings (steps: 50/50, lastTool: read_file)')
 
-    expect(seen).toHaveLength(51)
-    expect(seen[50].tools.map(tool => tool.function.name)).toEqual(['report_findings'])
-    expect(seen[50].input.at(-1)).toMatchObject({
-      content: expect.stringContaining('Tool exploration budget reached'),
-      role: 'user',
-      type: 'message',
-    })
-    expect(result).toEqual({
-      findings: report.findings,
-      usage: { inputTokens: 55, outputTokens: 55, totalTokens: 110 },
-    })
+    expect(calls).toBe(50)
   })
 
   it('rejects a run that stops without report_findings', async () => {

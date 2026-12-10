@@ -14,7 +14,6 @@ import { declarativeFindingResponseSchema } from '../../plugins/declarative/type
 import { reportDeclarativeFindings } from './basic-structured'
 
 const maxAgentSteps = 50
-const maxFinalizationSteps = 2
 const reportFindingsToolName = 'report_findings'
 
 interface CodingAgentRunOptions {
@@ -126,28 +125,24 @@ export function createCodingAgent(
       })
       tools.push(reportFindingsTool)
 
-      const initialInput = [
-        user([
-          formatOutputLanguageInstruction(options.outputLanguage),
-          `Project root: ${options.cwd}`,
-          `Reviewed target file path: ${options.targetFilePath}`,
-          `Reviewed target source with line numbers:\n\n${formatSourceWithLineNumbers(options.sourceText)}`,
-        ].filter(Boolean).join('\n\n')),
-      ]
-      const instructions = [
-        options.instruction,
-        `Use the filesystem tools to inspect the project as needed before reaching a conclusion. You have at most ${maxAgentSteps} steps total; keep exploration focused and finish with ${reportFindingsToolName} before running out of steps.`,
-        `When the review is complete, call ${reportFindingsToolName} exactly once with all findings. Submit an empty findings array when there are no issues, instead of a finding that states the target is already correct.`,
-      ].join('\n\n')
-      const channel = {
-        emit: () => {},
-        subscribe: () => () => {},
-      }
-
       const result = await runSteps(runner, {
-        channel,
-        input: initialInput,
-        instructions,
+        channel: {
+          emit: () => {},
+          subscribe: () => () => {},
+        },
+        input: [
+          user([
+            formatOutputLanguageInstruction(options.outputLanguage),
+            `Project root: ${options.cwd}`,
+            `Reviewed target file path: ${options.targetFilePath}`,
+            `Reviewed target source with line numbers:\n\n${formatSourceWithLineNumbers(options.sourceText)}`,
+          ].filter(Boolean).join('\n\n')),
+        ],
+        instructions: [
+          options.instruction,
+          `Use the filesystem tools to inspect the project as needed before reaching a conclusion. You have at most ${maxAgentSteps} steps total; keep exploration focused and finish with ${reportFindingsToolName} before running out of steps.`,
+          `When the review is complete, call ${reportFindingsToolName} exactly once with all findings. Submit an empty findings array when there are no issues, instead of a finding that states the target is already correct.`,
+        ].join('\n\n'),
         tools,
         turnId: 'alint',
       }, {
@@ -155,69 +150,20 @@ export function createCodingAgent(
         until: () => report !== undefined,
       })
 
-      let totalUsage: AgentUsage | undefined = result.usage
-        ? {
-            inputTokens: result.usage.inputTokens,
-            outputTokens: result.usage.outputTokens,
-            totalTokens: result.usage.totalTokens,
-          }
-        : undefined
-      let stepsUsed = result.stepsUsed
-
       if (!report) {
-        const finalResult = await runSteps(runner, {
-          channel,
-          input: [
-            ...initialInput,
-            ...result.output,
-            user(`Tool exploration budget reached. Do not inspect any more files; call ${reportFindingsToolName} now based on what you have already inspected.`),
-          ],
-          instructions,
-          tools: [reportFindingsTool],
-          turnId: 'alint',
-        }, {
-          maxSteps: maxFinalizationSteps,
-          until: () => report !== undefined,
-        })
-
-        stepsUsed += finalResult.stepsUsed
-        if (finalResult.usage) {
-          totalUsage = mergeUsage(totalUsage, {
-            inputTokens: finalResult.usage.inputTokens,
-            outputTokens: finalResult.usage.outputTokens,
-            totalTokens: finalResult.usage.totalTokens,
-          })
-        }
-      }
-
-      if (!report) {
-        throw new Error(`basic-coding-agent stopped without calling ${reportFindingsToolName} (steps: ${stepsUsed}/${maxAgentSteps}, lastTool: ${lastToolName ?? 'none'})`)
+        throw new Error(`basic-coding-agent stopped without calling ${reportFindingsToolName} (steps: ${result.stepsUsed}/${maxAgentSteps}, lastTool: ${lastToolName ?? 'none'})`)
       }
 
       return {
         findings: report.findings,
-        usage: totalUsage,
+        usage: result.usage
+          ? {
+              inputTokens: result.usage.inputTokens,
+              outputTokens: result.usage.outputTokens,
+              totalTokens: result.usage.totalTokens,
+            }
+          : undefined,
       }
     },
-  }
-}
-
-function addOptionalNumber(first?: number, second?: number): number | undefined {
-  if (first === undefined)
-    return second
-  if (second === undefined)
-    return first
-  return first + second
-}
-
-function mergeUsage(first?: AgentUsage, second?: AgentUsage): AgentUsage | undefined {
-  if (!first)
-    return second
-  if (!second)
-    return first
-  return {
-    inputTokens: addOptionalNumber(first.inputTokens, second.inputTokens),
-    outputTokens: addOptionalNumber(first.outputTokens, second.outputTokens),
-    totalTokens: addOptionalNumber(first.totalTokens, second.totalTokens),
   }
 }
