@@ -177,6 +177,29 @@ describe('createTools', () => {
     expect(listed).not.toContain('outside.txt')
   })
 
+  it('coerces JSON-encoded string arrays passed to patterns and ignore', async () => {
+    const { cwd } = await createProject()
+
+    const matches = String(await toolNamed(cwd, 'search_in_files').execute({
+      ignore: '["**/beta/**"]',
+      patterns: '["**/*.txt"]',
+      query: 'NEEDLE',
+    }))
+
+    expect(matches).toContain('src/alpha/keep.txt:1: alpha NEEDLE line')
+    expect(matches).not.toContain('src/beta/keep.txt')
+  })
+
+  it('returns an explicit message instead of empty string when search finds no matches', async () => {
+    const { cwd } = await createProject()
+
+    const noContent = String(await toolNamed(cwd, 'search_in_files').execute({ query: 'DOES_NOT_EXIST' }))
+    const noPaths = String(await toolNamed(cwd, 'search_files').execute({ query: 'DOES_NOT_EXIST' }))
+
+    expect(noContent).toContain('No matches found')
+    expect(noPaths).toContain('No file paths matched')
+  })
+
   it('applies DEFAULT_IGNORE_PATTERNS in listFiles when ignore is omitted', async () => {
     const { cwd } = await createProject()
 

@@ -13,7 +13,7 @@ import { parse } from 'valibot'
 import { declarativeFindingResponseSchema } from '../../plugins/declarative/types'
 import { reportDeclarativeFindings } from './basic-structured'
 
-const maxAgentSteps = 8
+const maxAgentSteps = 50
 const reportFindingsToolName = 'report_findings'
 
 interface CodingAgentRunOptions {
@@ -100,9 +100,11 @@ export function createCodingAgent(
       usage?: AgentUsage
     }> {
       let report: DeclarativeFindingResponse | undefined
+      let lastToolName: string | undefined
       const tools: Tool[] = options.tools.map(agentTool => rawTool({
         description: agentTool.description,
         execute: async (input) => {
+          lastToolName = agentTool.name
           const result = await agentTool.execute(input)
           return (result ?? '') as object | string | unknown[]
         },
@@ -110,16 +112,18 @@ export function createCodingAgent(
         parameters: agentTool.parameters,
       }))
 
-      tools.push(rawTool({
+      const reportFindingsTool = rawTool({
         description: 'Submit all findings and finish the review. Submit an empty findings array when there are no issues, instead of a finding that states the target is already correct.',
         execute: async (input) => {
+          lastToolName = reportFindingsToolName
           report = parse(declarativeFindingResponseSchema, input)
           return report
         },
         name: reportFindingsToolName,
         parameters: toolParametersFromSchema(declarativeFindingResponseSchema),
         strict: true,
-      }))
+      })
+      tools.push(reportFindingsTool)
 
       const result = await runSteps(runner, {
         channel: {
@@ -136,7 +140,7 @@ export function createCodingAgent(
         ],
         instructions: [
           options.instruction,
-          'Use the filesystem tools to inspect the project as needed before reaching a conclusion.',
+          `Use the filesystem tools to inspect the project as needed before reaching a conclusion. You have at most ${maxAgentSteps} steps total; keep exploration focused and finish with ${reportFindingsToolName} before running out of steps.`,
           `When the review is complete, call ${reportFindingsToolName} exactly once with all findings. Submit an empty findings array when there are no issues, instead of a finding that states the target is already correct.`,
         ].join('\n\n'),
         tools,
@@ -147,7 +151,7 @@ export function createCodingAgent(
       })
 
       if (!report) {
-        throw new Error(`basic-coding-agent stopped without calling ${reportFindingsToolName}`)
+        throw new Error(`basic-coding-agent stopped without calling ${reportFindingsToolName} (steps: ${result.stepsUsed}/${maxAgentSteps}, lastTool: ${lastToolName ?? 'none'})`)
       }
 
       return {

@@ -147,6 +147,31 @@ describe('basic-coding-agent declarative preset', () => {
     expect(result.findings).toEqual(report.findings)
   })
 
+  it('fails loudly with step count and last tool when exploration exhausts maxAgentSteps', async () => {
+    let calls = 0
+    const runner: Runner = async () => {
+      calls += 1
+      return callTool('read_file', `call-read-${calls}`, { path: 'src/other.ts' })
+    }
+
+    await expect(createCodingAgent(model, runner).run({
+      cwd: '/repo',
+      instruction: 'Review.',
+      sourceText: 'const value = 1',
+      targetFilePath: '/repo/src/main.ts',
+      tools: [
+        {
+          description: 'Read file',
+          execute: () => 'contents',
+          name: 'read_file',
+          parameters: { type: 'object' },
+        },
+      ],
+    })).rejects.toThrow('basic-coding-agent stopped without calling report_findings (steps: 50/50, lastTool: read_file)')
+
+    expect(calls).toBe(50)
+  })
+
   it('rejects a run that stops without report_findings', async () => {
     const runner: Runner = async () => ({ output: [], toolCalls: [] })
 
