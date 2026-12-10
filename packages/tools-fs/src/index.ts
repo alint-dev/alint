@@ -42,20 +42,30 @@ export function createTools(cwd: string, options: CreateToolsOptions = {}): Agen
         const dir = resolveContainedDirectory(cwd, listOptions.directory)
         const files = await listFiles(dir, listOptions)
 
-        return files.map(path => relative(cwd, path)).join('\n')
+        return files.length > 0
+          ? files.map(path => relative(cwd, path)).join('\n')
+          : 'No files matched.'
       },
       name: 'list_files',
       parameters: fileSearchParameters(false),
     },
     {
       description: 'Search listed file paths by substring. Use search_in_files to search file contents.',
-      execute: input => searchFiles(cwd, getRequiredStringProperty(input, 'query'), getListOptions(input, baseIgnore)),
+      execute: async (input) => {
+        const query = getRequiredStringProperty(input, 'query')
+        const result = await searchFiles(cwd, query, getListOptions(input, baseIgnore))
+        return result || `No file paths matched "${query}".`
+      },
       name: 'search_files',
       parameters: fileSearchParameters(true),
     },
     {
       description: 'Search file contents by literal substring and return path:line snippets.',
-      execute: input => searchInFiles(cwd, getRequiredStringProperty(input, 'query'), getListOptions(input, baseIgnore)),
+      execute: async (input) => {
+        const query = getRequiredStringProperty(input, 'query')
+        const result = await searchInFiles(cwd, query, getListOptions(input, baseIgnore))
+        return result || `No matches found for "${query}".`
+      },
       name: 'search_in_files',
       parameters: fileSearchParameters(true),
     },
@@ -64,12 +74,24 @@ export function createTools(cwd: string, options: CreateToolsOptions = {}): Agen
 
 function fileSearchParameters(requiresQuery: boolean): Record<string, unknown> {
   const properties = {
-    directory: nullableStringSchema(),
-    ignore: stringOrStringArraySchema(),
-    patterns: stringOrStringArraySchema(),
+    directory: {
+      ...nullableStringSchema(),
+      description: 'Optional directory relative to the project root to scope the operation, or null for the project root.',
+    },
+    ignore: {
+      ...stringOrStringArraySchema(),
+      description: 'Optional relative glob patterns (e.g. ["**/testdata/**"]) to exclude, or null.',
+    },
+    patterns: {
+      ...stringOrStringArraySchema(),
+      description: 'Optional relative glob patterns (e.g. ["**/*.go"]) to include, or null to include all files.',
+    },
     ...(requiresQuery
       ? {
-          query: { type: 'string' },
+          query: {
+            description: 'Literal substring to search for.',
+            type: 'string',
+          },
         }
       : {}),
   }
@@ -111,6 +133,18 @@ function getStringOrStringArrayProperty(input: unknown, key: string): readonly s
   const value = (input as Record<string, unknown>)[key]
 
   if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed)
+        if (Array.isArray(parsed) && parsed.every(item => typeof item === 'string')) {
+          return parsed
+        }
+      }
+      catch {
+        // Fall through to treat as a literal glob pattern.
+      }
+    }
     return value
   }
 

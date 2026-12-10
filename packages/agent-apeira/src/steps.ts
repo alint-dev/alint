@@ -15,6 +15,7 @@ export interface StepsOptions {
 
 export interface StepsResult {
   output: AgentInput[]
+  stepsUsed: number
   usage?: Usage
 }
 
@@ -34,9 +35,11 @@ export async function runSteps(
   // The chat runner rebuilds the whole conversation from `input` on every call, so each step gets
   // the original input plus everything produced so far.
   const input = [...context.input]
+  let stepsUsed = 0
   let usage: undefined | Usage
 
   for (let stepNumber = 0; stepNumber < options.maxSteps; stepNumber += 1) {
+    stepsUsed += 1
     // A snapshot, because `input` keeps growing after the call and a runner may hold on to it.
     const result = await runner({
       ...context,
@@ -82,6 +85,7 @@ export async function runSteps(
 
   return {
     output: input.slice(context.input.length),
+    stepsUsed,
     usage,
   }
 }

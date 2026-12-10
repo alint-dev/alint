@@ -147,6 +147,49 @@ describe('basic-coding-agent declarative preset', () => {
     expect(result.findings).toEqual(report.findings)
   })
 
+  it('forces a report_findings finalization step when exploration exhausts maxAgentSteps', async () => {
+    const report = {
+      findings: [
+        { filePath: 'src/main.ts', line: 1, message: 'found after budget' },
+      ],
+    }
+    const seen: RunnerContext[] = []
+    const runner: Runner = async (context) => {
+      seen.push(context)
+      if (context.tools.length === 1 && context.tools[0].function.name === 'report_findings') {
+        return callTool('report_findings', 'call-final', report, { inputTokens: 5, outputTokens: 5, totalTokens: 10 })
+      }
+      return callTool('read_file', `call-read-${seen.length}`, { path: 'src/other.ts' }, { inputTokens: 1, outputTokens: 1, totalTokens: 2 })
+    }
+
+    const result = await createCodingAgent(model, runner).run({
+      cwd: '/repo',
+      instruction: 'Review.',
+      sourceText: 'const value = 1',
+      targetFilePath: '/repo/src/main.ts',
+      tools: [
+        {
+          description: 'Read file',
+          execute: () => 'contents',
+          name: 'read_file',
+          parameters: { type: 'object' },
+        },
+      ],
+    })
+
+    expect(seen).toHaveLength(9)
+    expect(seen[8].tools.map(tool => tool.function.name)).toEqual(['report_findings'])
+    expect(seen[8].input.at(-1)).toMatchObject({
+      content: expect.stringContaining('Tool exploration budget reached'),
+      role: 'user',
+      type: 'message',
+    })
+    expect(result).toEqual({
+      findings: report.findings,
+      usage: { inputTokens: 13, outputTokens: 13, totalTokens: 26 },
+    })
+  })
+
   it('rejects a run that stops without report_findings', async () => {
     const runner: Runner = async () => ({ output: [], toolCalls: [] })
 
