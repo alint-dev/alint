@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { x } from 'tinyexec'
 import { describe, expect, it } from 'vitest'
 
-import { findDirtyChanges, findGitRoot } from './git'
+import { findDirtyChanges, findGitChanges, findGitRoot, GitRefError } from './git'
 
 describe('git discovery', () => {
   it('finds staged, unstaged, and untracked files but excludes deleted files', async () => {
@@ -97,6 +97,53 @@ describe('git discovery', () => {
     expect(changes.files).not.toContain('vendor/example')
     expect(changes.files.some(file => file.startsWith('vendor/example/'))).toBe(false)
     expect(changes.changedLines.has('vendor/example')).toBe(false)
+  })
+
+  it('collects branch commits relative to merge-base and ignores later base-branch commits', async () => {
+    const cwd = await createRepository()
+    const baseBranch = (await gitOutput(cwd, ['branch', '--show-current'])).trim()
+    await git(cwd, ['checkout', '--', 'deleted.ts'])
+    await git(cwd, ['checkout', '-b', 'feature/pr-diff'])
+    await writeFile(join(cwd, 'staged.ts'), 'first\nbranch change\n', 'utf8')
+    await writeFile(join(cwd, 'branch-new.ts'), 'added on branch\n', 'utf8')
+    await rm(join(cwd, 'deleted.ts'))
+    await git(cwd, ['add', '-A'])
+    await git(cwd, ['commit', '-m', 'feature commit'])
+
+    await git(cwd, ['checkout', baseBranch])
+    await writeFile(join(cwd, 'base-only.ts'), 'unrelated main commit\n', 'utf8')
+    await git(cwd, ['add', 'base-only.ts'])
+    await git(cwd, ['commit', '-m', 'advance base branch'])
+
+    await git(cwd, ['checkout', 'feature/pr-diff'])
+    await writeFile(join(cwd, 'untracked-local.ts'), 'local draft\n', 'utf8')
+
+    const changes = await findGitChanges(cwd, { baseRef: baseBranch })
+
+    expect(changes.files).toEqual([
+      'branch-new.ts',
+      'staged.ts',
+      'untracked-local.ts',
+    ])
+    expect(changes.files).not.toContain('base-only.ts')
+    expect(changes.files).not.toContain('deleted.ts')
+    expect(changes.changedLines.get('staged.ts')).toEqual([
+      { endLine: 2, startLine: 1 },
+    ])
+    expect(changes.changedLines.get('branch-new.ts')).toEqual([
+      { endLine: 1, startLine: 1 },
+    ])
+    expect(changes.changedLines.get('untracked-local.ts')).toEqual([
+      { endLine: 1, startLine: 1 },
+    ])
+  })
+
+  it('throws GitRefError for invalid or flag-like base refs', async () => {
+    const cwd = await createRepository()
+
+    await expect(findGitChanges(cwd, { baseRef: 'refs/heads/does-not-exist' })).rejects.toBeInstanceOf(GitRefError)
+    await expect(findGitChanges(cwd, { baseRef: '--stat' })).rejects.toBeInstanceOf(GitRefError)
+    await expect(findGitChanges(cwd, { baseRef: '   ' })).rejects.toBeInstanceOf(GitRefError)
   })
 })
 

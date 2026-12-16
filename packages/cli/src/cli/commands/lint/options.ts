@@ -1,4 +1,5 @@
 export interface LintCommandOptions {
+  base?: string
   cache?: boolean
   cacheLocation?: string
   cacheOnly?: boolean

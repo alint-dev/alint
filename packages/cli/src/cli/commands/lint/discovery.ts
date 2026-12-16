@@ -2,7 +2,7 @@ import type { Stats } from 'node:fs'
 
 import type { AlintConfig, AlintConfigItem } from '@alint-js/core'
 
-import type { ChangedLineRange } from '../../git'
+import type { ChangedLineRange, FindGitChangesOptions } from '../../git'
 
 import { opendir, stat } from 'node:fs/promises'
 
@@ -13,7 +13,7 @@ import { isNodeErrorCode } from '@alint-js/utils/node'
 import { minimatch, Minimatch } from 'minimatch'
 import { isAbsolute, relative, resolve } from 'pathe'
 
-import { findDirtyChanges } from '../../git'
+import { findGitChanges } from '../../git'
 
 export interface DirtyLintTargets extends LintTargets {
   changedLines: ReadonlyMap<string, readonly ChangedLineRange[]>
@@ -73,7 +73,19 @@ export class NoFilesFoundError extends Error {
 }
 
 export async function findDirtyLintTargets(config: AlintConfig, cwd: string): Promise<DirtyLintTargets> {
-  const changes = await findDirtyChanges(cwd)
+  return findGitLintTargets(config, cwd)
+}
+
+export async function findFiles(options: FindFilesOptions): Promise<string[]> {
+  return (await findLintTargets(options)).files
+}
+
+export async function findGitLintTargets(
+  config: AlintConfig,
+  cwd: string,
+  options: FindGitChangesOptions = {},
+): Promise<DirtyLintTargets> {
+  const changes = await findGitChanges(cwd, options)
 
   if (changes.files.length === 0) {
     return { changedLines: changes.changedLines, directories: [], files: [] }
@@ -88,10 +100,6 @@ export async function findDirtyLintTargets(config: AlintConfig, cwd: string): Pr
   })
 
   return { ...targets, changedLines: changes.changedLines }
-}
-
-export async function findFiles(options: FindFilesOptions): Promise<string[]> {
-  return (await findLintTargets(options)).files
 }
 
 export async function findLintTargets(options: FindFilesOptions): Promise<LintTargets> {

@@ -15,13 +15,13 @@ import { isNodeErrorCode } from '@alint-js/utils/node'
 import { errorMessageFrom } from '@moeru/std'
 import { resolve } from 'pathe'
 
-import { findGitRoot } from '../../git'
+import { findGitRoot, GitRefError } from '../../git'
 import { formatDiagnostics } from '../../reporters'
 import { createCliProgressReporter } from '../../reporters/progress'
 import { createRunSession } from '../../runtime/session'
 import { defineCommand } from '../command'
 import { filterResultToChangedLines } from './changed-lines'
-import { findDirtyLintTargets, NoFilesFoundError } from './discovery'
+import { findGitLintTargets, NoFilesFoundError } from './discovery'
 import { formatCancelledError, formatRunError } from './errors'
 import { executeLint } from './execution'
 import { resolveRuleFilter } from './rule-filter'
@@ -44,6 +44,7 @@ export const lint = defineCommand({
   description: 'Run alint',
   name: 'lint',
   options: [
+    { description: 'Lint only files and lines changed relative to a Git base ref', flags: '--base <ref>' },
     { description: 'Lint only staged, unstaged, and untracked files', flags: '--dirty' },
   ],
 })
@@ -74,12 +75,29 @@ async function runLintCommand(
   interceptConsoleOutput: (stdout: CliWritable) => () => void,
   signal: AbortSignal | undefined,
 ): Promise<number> {
+  if (options.dirty && options.base !== undefined) {
+    io.stderr.write('The --dirty and --base options cannot be used together.\n')
+    return 2
+  }
+
+  if (options.base !== undefined && (typeof options.base !== 'string' || options.base.trim().length === 0)) {
+    io.stderr.write('The --base option requires a non-empty Git ref.\n')
+    return 2
+  }
+
   if (options.dirty && files.length > 0) {
     io.stderr.write('The --dirty option does not accept file arguments.\n')
     return 2
   }
 
-  const cwd = options.dirty
+  if (options.base !== undefined && files.length > 0) {
+    io.stderr.write('The --base option does not accept file arguments.\n')
+    return 2
+  }
+
+  const baseRef = options.base?.trim()
+  const hasGitScope = options.dirty === true || baseRef !== undefined
+  const cwd = hasGitScope
     ? await findGitRoot(io.cwd)
     : io.cwd
   const runIo = cwd === io.cwd
@@ -94,11 +112,24 @@ async function runLintCommand(
   let config: AlintConfig | undefined
   let targets: LintTargets | undefined
 
-  if (options.dirty) {
+  if (hasGitScope) {
     config = await loadAlintConfig(cwd, options.config)
-    const dirtyTargets = await findDirtyLintTargets(config, cwd)
-    changedLines = dirtyTargets.changedLines
-    targets = dirtyTargets
+
+    try {
+      const gitTargets = await findGitLintTargets(config, cwd, baseRef === undefined
+        ? undefined
+        : { baseRef })
+      changedLines = gitTargets.changedLines
+      targets = gitTargets
+    }
+    catch (error) {
+      if (error instanceof GitRefError) {
+        runIo.stderr.write(`${error.message}\n`)
+        return 2
+      }
+
+      throw error
+    }
 
     // Do not initialize model adapters when the repository has nothing to lint.
     if (targets.files.length === 0) {
