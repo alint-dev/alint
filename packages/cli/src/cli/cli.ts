@@ -40,7 +40,7 @@ export async function executeCli(argv: string[], io: CliIo, runtime: CliRuntimeO
     .option('--cache-location <path>', 'Path to the alint cache file or directory')
     .option('--cache-only', 'Report only cached diagnostics; skip rules that miss the cache and call no model')
     .option('-c, --config <path>', 'Path to alint config file')
-    .option('--format <format>', 'Reporter format', { default: 'stylish' })
+    .option('--format <format>', 'Reporter format (stylish, json, rdjson, sarif)', { default: 'stylish' })
     .option('--model <model>', 'Force a model override')
     .option('-l, --lang <language>', 'Ask model-backed rules to write diagnostics in this language')
     .option('--progress', 'Show run progress')

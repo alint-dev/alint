@@ -43,7 +43,7 @@ export const inspect = defineCommand({
   options: [
     {
       config: { default: 'stylish' },
-      description: 'Reporter used to render the parsed run result. One of: stylish, json',
+      description: 'Reporter used to render the parsed run result. One of: stylish, json, rdjson, sarif',
       flags: '-f, --format <format>',
     },
   ],
@@ -83,6 +83,7 @@ async function inspectOutputFile(
   try {
     io.stdout.write(formatDiagnostics(options.format, parsed, {
       color: io.stdout.isTTY === true,
+      cwd: io.cwd,
     }))
   }
   catch (error) {
