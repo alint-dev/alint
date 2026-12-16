@@ -175,7 +175,7 @@ describe('withAgentRetry', () => {
     expect(calls).toBe(1)
   })
 
-  it('stops before another adapter call when aborted during backoff', async () => {
+  it('rejects immediately without waiting for backoff when aborted during backoff', async () => {
     vi.useFakeTimers()
     const controller = new AbortController()
     const reason = new Error('aborted during backoff')
@@ -186,19 +186,14 @@ describe('withAgentRetry', () => {
     }
 
     const result = withAgentRetry(adapter, 2)({ ...request, signal: controller.signal })
-    let settled = false
-    void result.finally(() => {
-      settled = true
-    }).catch(() => {})
+    const rejection = expect(result).rejects.toBe(reason)
     await vi.advanceTimersByTimeAsync(0)
-    controller.abort(reason)
-
-    await vi.advanceTimersByTimeAsync(499)
-    expect(settled).toBe(false)
     expect(calls).toBe(1)
-    await vi.advanceTimersByTimeAsync(1)
 
-    await expect(result).rejects.toBe(reason)
+    controller.abort(reason)
+    // Must reject immediately without advancing through the 500ms backoff timer.
+    await rejection
+    expect(vi.getTimerCount()).toBe(0)
     expect(calls).toBe(1)
   })
 })
