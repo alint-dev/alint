@@ -85,7 +85,7 @@ catalog:
   eslint-plugin-oxlint: ^1.90.0
   fast-string-truncated-width: ^3.0.3
   fast-string-width: ^3.0.2
-  gitignore-fs: ^2.2.3
+  gitignore-fs: ^2.2.5
   h3: 2.0.1-rc.25
   jiti: ^2.7.0
   knip: ^6.44.1
