@@ -130,6 +130,7 @@ async function runLintCommand(
     const writeResult = (runResult: RunResult): void => {
       runIo.stdout.write(formatDiagnostics(options.format as ReporterName, visibleResult(runResult), {
         color: runIo.stdout.isTTY === true,
+        cwd,
       }))
     }
     const targetSelection: SessionTargetSelection = targets === undefined

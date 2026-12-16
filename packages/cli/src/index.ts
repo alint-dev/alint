@@ -3,6 +3,8 @@ export type { CliIo, CliRuntimeOptions } from './cli'
 export { formatDiagnostics } from './cli/reporters'
 export type { ReporterName } from './cli/reporters'
 export { formatJson } from './cli/reporters/json'
+export { formatRdjson } from './cli/reporters/rdjson'
+export { formatSarif } from './cli/reporters/sarif'
 export { formatStylish } from './cli/reporters/stylish'
 
 export {

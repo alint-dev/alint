@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest'
 
 import { formatDiagnostics } from './index'
 import { formatJson } from './json'
+import { formatRdjson } from './rdjson'
+import { formatSarif } from './sarif'
 import { formatStylish } from './stylish'
 
 function createDiagnostics(): Diagnostic[] {
@@ -170,13 +172,185 @@ describe('reporters', () => {
     })).toBe('0 warn / 0 error | 0 tokens (43,834 cached) | 215/215 cached\n')
   })
 
-  it('formatDiagnostics delegates to json and stylish reporters', () => {
+  it('formatDiagnostics delegates to json, rdjson, sarif, and stylish reporters', () => {
     const diagnostics = createDiagnostics()
+    const result = createResult()
 
-    expect(formatDiagnostics('json', createResult())).toBe(formatJson(createResult()))
-    expect(formatDiagnostics('stylish', createResult())).toBe(formatStylish(createResult()))
-    expect(formatDiagnostics('stylish', createResult(), { color: true })).toBe(formatStylish(createResult(), { color: true }))
+    expect(formatDiagnostics('json', result)).toBe(formatJson(result))
+    expect(formatDiagnostics('rdjson', result)).toBe(formatRdjson(result))
+    expect(formatDiagnostics('sarif', result)).toBe(formatSarif(result))
+    expect(formatDiagnostics('stylish', result)).toBe(formatStylish(result))
+    expect(formatDiagnostics('stylish', result, { color: true })).toBe(formatStylish(result, { color: true }))
     expect(formatStylish(diagnostics)).toContain('2 warn / 1 error')
+  })
+
+  it('formatRdjson emits valid Reviewdog Diagnostic Format with relative paths and 1-based positions', () => {
+    const diagnostics: Diagnostic[] = [
+      {
+        filePath: '/home/user/repo/src/a.ts',
+        loc: {
+          end: { column: 12, line: 2 },
+          start: { column: 0, line: 2 },
+        },
+        message: 'Problem found',
+        ruleId: 'local/demo',
+        severity: 'warn',
+      },
+      {
+        filePath: 'src\\sub\\b.ts',
+        loc: {
+          start: { column: 4, line: 8 },
+        },
+        message: 'Another problem',
+        ruleId: 'local/second',
+        severity: 'error',
+      },
+      {
+        filePath: './src/c.ts',
+        message: 'File-wide issue',
+        ruleId: 'local/third',
+        severity: 'warn',
+      },
+    ]
+
+    const rendered = formatRdjson(diagnostics, { cwd: '/home/user/repo' })
+    expect(rendered.endsWith('\n')).toBe(true)
+
+    const parsed = JSON.parse(rendered) as {
+      diagnostics: Array<Record<string, unknown>>
+      source: { name: string, url: string }
+    }
+    expect(parsed.source).toEqual({
+      name: 'alint',
+      url: 'https://github.com/alint-dev/alint',
+    })
+    expect(parsed.diagnostics).toEqual([
+      {
+        code: { value: 'local/demo' },
+        location: {
+          path: 'src/a.ts',
+          range: {
+            end: { column: 12, line: 2 },
+            start: { line: 2 },
+          },
+        },
+        message: 'Problem found',
+        severity: 'WARNING',
+      },
+      {
+        code: { value: 'local/second' },
+        location: {
+          path: 'src/sub/b.ts',
+          range: {
+            start: { column: 4, line: 8 },
+          },
+        },
+        message: 'Another problem',
+        severity: 'ERROR',
+      },
+      {
+        code: { value: 'local/third' },
+        location: {
+          path: 'src/c.ts',
+        },
+        message: 'File-wide issue',
+        severity: 'WARNING',
+      },
+    ])
+  })
+
+  it('formatSarif emits SARIF v2.1.0 with deduplicated sorted rules and valid 1-based regions', () => {
+    const diagnostics: Diagnostic[] = [
+      {
+        filePath: '/home/user/repo/src/a.ts',
+        loc: {
+          end: { column: 15, line: 4 },
+          start: { column: 0, line: 2 },
+        },
+        message: 'Warn issue',
+        ruleId: 'local/z-rule',
+        severity: 'warn',
+      },
+      {
+        filePath: 'src/a.ts',
+        loc: {
+          start: { column: 5, line: 8 },
+        },
+        message: 'Error issue',
+        ruleId: 'local/a-rule',
+        severity: 'error',
+      },
+      {
+        filePath: './src/b.ts',
+        message: 'File-wide issue',
+        ruleId: 'local/a-rule',
+        severity: 'warn',
+      },
+    ]
+
+    const rendered = formatSarif(diagnostics, { cwd: '/home/user/repo', toolVersion: '0.9.1' })
+    expect(rendered.endsWith('\n')).toBe(true)
+
+    const parsed = JSON.parse(rendered) as {
+      $schema: string
+      runs: Array<{
+        results: Array<Record<string, unknown>>
+        tool: { driver: { informationUri: string, name: string, rules: Array<{ id: string }>, version: string } }
+      }>
+      version: string
+    }
+    expect(parsed.$schema).toBe('https://json.schemastore.org/sarif-2.1.0.json')
+    expect(parsed.version).toBe('2.1.0')
+    expect(parsed.runs).toHaveLength(1)
+    expect(parsed.runs[0].tool.driver).toEqual({
+      informationUri: 'https://github.com/alint-dev/alint',
+      name: 'alint',
+      rules: [
+        { id: 'local/a-rule' },
+        { id: 'local/z-rule' },
+      ],
+      version: '0.9.1',
+    })
+    expect(parsed.runs[0].results).toEqual([
+      {
+        level: 'warning',
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: { uri: 'src/a.ts' },
+              region: { endColumn: 15, endLine: 4, startLine: 2 },
+            },
+          },
+        ],
+        message: { text: 'Warn issue' },
+        ruleId: 'local/z-rule',
+      },
+      {
+        level: 'error',
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: { uri: 'src/a.ts' },
+              region: { startColumn: 5, startLine: 8 },
+            },
+          },
+        ],
+        message: { text: 'Error issue' },
+        ruleId: 'local/a-rule',
+      },
+      {
+        level: 'warning',
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: { uri: 'src/b.ts' },
+            },
+          },
+        ],
+        message: { text: 'File-wide issue' },
+        ruleId: 'local/a-rule',
+      },
+    ])
   })
 
   it('formatDiagnostics rejects unknown reporter names at runtime', () => {
