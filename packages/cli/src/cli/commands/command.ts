@@ -441,6 +441,7 @@ function shouldSkipOptionValue(arg: string): boolean {
   }
 
   return [
+    '--base',
     '--by',
     '--cache-location',
     '--config',

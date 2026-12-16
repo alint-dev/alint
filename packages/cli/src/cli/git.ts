@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 
+import { errorMessageFrom } from '@moeru/std'
 import { parsePatch } from 'diff'
 import { resolve } from 'pathe'
 import { x } from 'tinyexec'
@@ -12,9 +13,25 @@ export interface ChangedLineRange {
   startLine: number
 }
 
-export interface DirtyChanges {
+export type DirtyChanges = GitChanges
+
+export interface FindGitChangesOptions {
+  baseRef?: string
+}
+
+export interface GitChanges {
   changedLines: ReadonlyMap<string, readonly ChangedLineRange[]>
   files: string[]
+}
+
+export class GitRefError extends Error {
+  readonly ref: string
+
+  constructor(ref: string, message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'GitRefError'
+    this.ref = ref
+  }
 }
 
 /**
@@ -22,6 +39,21 @@ export interface DirtyChanges {
  * Deleted files and Git-controlled submodule worktrees stay outside the lint boundary.
  */
 export async function findDirtyChanges(cwd: string): Promise<DirtyChanges> {
+  return findGitChanges(cwd)
+}
+
+/**
+ * Collects worktree changes relative to HEAD or the merge-base with `options.baseRef`.
+ * Deleted files and Git-controlled submodule worktrees stay outside the lint boundary.
+ */
+export async function findGitChanges(
+  cwd: string,
+  options: FindGitChangesOptions = {},
+): Promise<GitChanges> {
+  const diffBase = options.baseRef === undefined
+    ? 'HEAD'
+    : await resolveMergeBase(cwd, options.baseRef)
+
   // Keep only readable source paths: deleted paths cannot be linted, and rename detection returns the new path.
   const changedFileArgs = [
     'diff',
@@ -30,7 +62,7 @@ export async function findDirtyChanges(cwd: string): Promise<DirtyChanges> {
     '--diff-filter=ACMRTUXB',
     '--find-renames',
     '--ignore-submodules=none',
-    'HEAD',
+    diffBase,
     '--',
   ]
   // Parse only added-line hunks. Disable color and external diff so `parsePatch` always receives standard unified diff.
@@ -43,7 +75,7 @@ export async function findDirtyChanges(cwd: string): Promise<DirtyChanges> {
     '--find-renames',
     '--ignore-submodules=none',
     '--submodule=short',
-    'HEAD',
+    diffBase,
     '--',
   ]
   const [tracked, untracked, patch, stagedEntries] = await Promise.all([
@@ -182,6 +214,55 @@ function parseGitlinks(output: string): Set<string> {
 
 function parseNullSeparatedPaths(output: string): string[] {
   return output.split('\0').filter(path => path.length > 0)
+}
+
+async function resolveMergeBase(cwd: string, baseRef: string): Promise<string> {
+  const trimmedRef = baseRef.trim()
+
+  if (trimmedRef.length === 0) {
+    throw new GitRefError(baseRef, 'The --base option requires a non-empty Git ref.')
+  }
+
+  let baseCommit: string
+
+  try {
+    baseCommit = (await runGit(cwd, [
+      'rev-parse',
+      '--verify',
+      '--end-of-options',
+      `${trimmedRef}^{commit}`,
+    ])).trim()
+  }
+  catch (error) {
+    throw new GitRefError(
+      trimmedRef,
+      `Could not resolve Git base ref "${trimmedRef}": ${errorMessageFrom(error) ?? 'ref not found'}.`,
+      { cause: error },
+    )
+  }
+
+  if (baseCommit.length === 0) {
+    throw new GitRefError(trimmedRef, `Could not resolve Git base ref "${trimmedRef}".`)
+  }
+
+  let mergeBase: string
+
+  try {
+    mergeBase = (await runGit(cwd, ['merge-base', baseCommit, 'HEAD'])).trim()
+  }
+  catch (error) {
+    throw new GitRefError(
+      trimmedRef,
+      `Could not find a Git merge-base between "${trimmedRef}" and HEAD: ${errorMessageFrom(error) ?? 'unrelated or shallow history'}.`,
+      { cause: error },
+    )
+  }
+
+  if (mergeBase.length === 0) {
+    throw new GitRefError(trimmedRef, `Could not find a Git merge-base between "${trimmedRef}" and HEAD.`)
+  }
+
+  return mergeBase
 }
 
 async function runGit(cwd: string, args: string[]): Promise<string> {
