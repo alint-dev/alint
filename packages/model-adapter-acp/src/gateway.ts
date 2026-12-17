@@ -3,24 +3,23 @@
 // as OpenAI usage, so it has to speak the unstable surface. Move back to the root import once
 // usage is part of the stable protocol.
 import type {
-  AgentApp,
-  ClientApp,
-  ClientContext,
   StopReason,
-  Stream,
   Usage,
 } from '@agentclientprotocol/sdk/unstable'
 
+import type { GatewayModel } from './connection-pool'
 import type { OpenAIFunctionTool, PendingToolCall } from './tool-bridge'
 
 import process from 'node:process'
 
-import { client, methods, PROTOCOL_VERSION } from '@agentclientprotocol/sdk/unstable'
 import { defineEventHandler, getRouterParam, H3 } from 'h3'
 import { serve } from 'h3/node'
 import { array, boolean, literal, looseObject, number, object, optional, record, safeParse, string, union, unknown } from 'valibot'
 
+import { ConnectionPool } from './connection-pool'
 import { ToolBridge } from './tool-bridge'
+
+export type { GatewayModel, GatewayModelConnection } from './connection-pool'
 
 export interface CompatibilityDiagnostic {
   field: string
@@ -31,16 +30,6 @@ export interface CompatibilityDiagnostic {
 export type GatewayApp = H3 & {
   shutdown: () => Promise<void>
 }
-
-export interface GatewayModel {
-  id: string
-  name: string
-  openConnection: () => GatewayModelConnection | Promise<GatewayModelConnection>
-}
-
-export type GatewayModelConnection
-  = | { agent: AgentApp, kind: 'agent-app' }
-    | { dispose?: () => Promise<void> | void, kind: 'stream', stream: Stream }
 
 export interface GatewayOptions {
   continuationTtlMs?: number
@@ -128,6 +117,7 @@ interface CompletionTurnOptions {
   onFinished: (turn: CompletionTurn, pendingCallIds: string[]) => void
   onPending: (call: PendingToolCall, turn: CompletionTurn) => void
   origin: string
+  pool: ConnectionPool
   request: ChatCompletionRequest
   tools: OpenAIFunctionTool[]
 }
@@ -205,11 +195,11 @@ class CompletionTurn {
     return this.#options.model.id
   }
 
+  #abort = new AbortController()
   #bridge: ToolBridge | undefined
+  #bridgeClose: Promise<void> | undefined
   #cancelled: Error | undefined
   #cancelSession: (() => Promise<void>) | undefined
-  #connection: GatewayModelConnection | undefined
-  #connectionDisposePromise: Promise<void> | undefined
   // Required-tool attempts buffer text until a tool call validates the attempt.
   // A call flushes these chunks before its output; a rejected attempt discards them.
   #deferredText: string[] | undefined
@@ -217,6 +207,7 @@ class CompletionTurn {
   #options: CompletionTurnOptions
   #outputs = new PromiseQueue<CompletionOutput>()
   #pendingCalls = new Map<string, PendingToolCall>()
+  #task: Promise<void> | undefined
   #timer: ReturnType<typeof setTimeout> | undefined
 
   #toolCallCount = 0
@@ -249,15 +240,27 @@ class CompletionTurn {
 
   async cancel(reason: Error): Promise<void> {
     if (this.#cancelled) {
+      await this.#task
       return
     }
 
     this.#cancelled = reason
     this.#outputs.fail(reason)
-    void this.#cancelSession?.().catch(() => {})
-    await this.#bridge?.close(reason)
-    await this.#disposeConnection()
-    this.#finish()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      // Let the notification reach the agent before closing its transport; cancellation
+      // is cooperative, so an unresponsive writer must not hold up process disposal.
+      await Promise.race([
+        this.#cancelSession?.().catch(() => {}),
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, 100) }),
+      ])
+    }
+    finally {
+      clearTimeout(timer)
+      this.#abort.abort(reason)
+    }
+    await this.#closeBridge(reason)
+    await this.#task
   }
 
   async nextOutput(signal?: AbortSignal): Promise<CompletionOutput> {
@@ -293,7 +296,7 @@ class CompletionTurn {
   }
 
   start(): void {
-    void this.#run().catch(error => this.#outputs.fail(error))
+    this.#task = this.#run().catch(error => this.#outputs.fail(error))
   }
 
   #assertActive(): void {
@@ -302,16 +305,13 @@ class CompletionTurn {
     }
   }
 
-  async #disposeConnection(): Promise<void> {
-    const connection = this.#connection
-    if (connection?.kind !== 'stream') {
+  async #closeBridge(reason?: Error): Promise<void> {
+    if (!this.#bridge) {
       return
     }
-
-    // Cancellation and normal completion can request disposal at the same time. Both paths must
-    // await the same work before the gateway removes this turn from its active set.
-    this.#connectionDisposePromise ??= Promise.resolve().then(() => connection.dispose?.())
-    await this.#connectionDisposePromise
+    this.#options.bridges.delete(this.#bridge.id)
+    this.#bridgeClose ??= this.#bridge.close(reason)
+    await this.#bridgeClose
   }
 
   #finish(): void {
@@ -371,80 +371,66 @@ class CompletionTurn {
   }
 
   async #run(): Promise<void> {
-    const { cwd, model, origin, request } = this.#options
+    const { cwd, origin, pool, request } = this.#options
+    let completion: Extract<CompletionOutput, { type: 'completion' }> | undefined
 
     try {
-      const connection = await model.openConnection()
-      this.#connection = connection
-      this.#assertActive()
-      const acpClient = authorizeRequestTools(client({ name: 'alint-model-adapter-acp' }))
-
       await this.#bridge?.start()
       this.#assertActive()
-      await connectWith(acpClient, connection, async (context) => {
-        await context.request(methods.agent.initialize, {
-          clientCapabilities: {},
-          clientInfo: { name: 'alint-model-adapter-acp', version: '0.3.2' },
-          protocolVersion: PROTOCOL_VERSION,
-        })
+      await pool.run(this.#abort.signal, {
+        ...sessionExtensions(request.extensions),
+        cwd,
+        mcpServers: this.#bridge
+          ? [
+              this.#bridge.config(origin),
+            ]
+          : [],
+      }, async (session, cancel) => {
+        this.#cancelSession = cancel
         this.#assertActive()
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const callCountBeforePrompt = this.#toolCallCount
+          this.#deferredText = requiresTool(request.toolChoice)
+            ? []
+            : undefined
+          const prompt = session.prompt(attempt === 0
+            ? renderMessages(request)
+            : [
+                'The request requires a request-scoped MCP tool call.',
+                `Call one of these functions before returning an answer: ${this.#options.tools.map(tool => tool.function.name).join(', ')}.`,
+              ].join(' '))
 
-        await context.buildSession({
-          ...sessionExtensions(request.extensions),
-          cwd,
-          mcpServers: this.#bridge
-            ? [
-                this.#bridge.config(origin),
-              ]
-            : [],
-        }).withSession(async (session) => {
-          this.#cancelSession = () => context.notify(methods.agent.session.cancel, {
-            sessionId: session.sessionId,
-          })
-          this.#assertActive()
-          for (let attempt = 0; attempt < 2; attempt += 1) {
-            const callCountBeforePrompt = this.#toolCallCount
-            this.#deferredText = requiresTool(request.toolChoice)
-              ? []
-              : undefined
-            const prompt = session.prompt(attempt === 0
-              ? renderMessages(request)
-              : [
-                  'The request requires a request-scoped MCP tool call.',
-                  `Call one of these functions before returning an answer: ${this.#options.tools.map(tool => tool.function.name).join(', ')}.`,
-                ].join(' '))
+          for (;;) {
+            const message = await session.nextUpdate()
 
-            for (;;) {
-              const message = await session.nextUpdate()
+            if (message.kind === 'stop') {
+              await prompt
 
-              if (message.kind === 'stop') {
-                await prompt
-
-                if (message.stopReason === 'cancelled') {
-                  throw new Error('The ACP agent cancelled the prompt.')
-                }
-
-                if (requiresTool(request.toolChoice) && this.#toolCallCount === callCountBeforePrompt) {
-                  this.#deferredText = undefined
-                  break
-                }
-
-                this.#outputs.push({
-                  stopReason: message.stopReason,
-                  type: 'completion',
-                  usage: message.response.usage,
-                })
-                return
+              if (message.stopReason === 'cancelled') {
+                throw new Error('The ACP agent cancelled the prompt.')
               }
 
-              if (message.update.sessionUpdate === 'agent_message_chunk' && message.update.content.type === 'text') {
-                this.#pushText(message.update.content.text)
+              if (requiresTool(request.toolChoice) && this.#toolCallCount === callCountBeforePrompt) {
+                this.#deferredText = undefined
+                break
               }
+
+              await this.#closeBridge()
+              completion = {
+                stopReason: message.stopReason,
+                type: 'completion',
+                usage: message.response.usage,
+              }
+              return
+            }
+
+            if (message.update.sessionUpdate === 'agent_message_chunk' && message.update.content.type === 'text') {
+              this.#pushText(message.update.content.text)
             }
           }
+        }
 
-          throw new Error('The ACP agent did not satisfy tool_choice after one retry.')
-        })
+        throw new Error('The ACP agent did not satisfy tool_choice after one retry.')
       })
     }
     finally {
@@ -452,17 +438,17 @@ class CompletionTurn {
         clearTimeout(this.#timer)
       }
 
-      if (this.#bridge) {
-        this.#options.bridges.delete(this.#bridge.id)
-        await this.#bridge.close()
-      }
-
       try {
-        await this.#disposeConnection()
+        await this.#closeBridge()
       }
       finally {
+        this.#cancelSession = undefined
         this.#finish()
       }
+    }
+
+    if (completion) {
+      this.#outputs.push(completion)
     }
   }
 }
@@ -470,6 +456,11 @@ class CompletionTurn {
 /** Creates the OpenAI-compatible HTTP interface backed by configured ACP agents. */
 export function createGateway(options: GatewayOptions): GatewayApp {
   const models = new Map(options.models.map(model => [model.id, model]))
+  const pools = new Map(options.models.map(model => [
+    model.id,
+    new ConnectionPool(model),
+  ]))
+  let closed = false
   const activeTurns = new Set<CompletionTurn>()
   const bridges = new Map<string, ToolBridge>()
   const pendingTurns = new Map<string, CompletionTurn>()
@@ -499,6 +490,10 @@ export function createGateway(options: GatewayOptions): GatewayApp {
   }))
 
   app.post('/v1/chat/completions', defineEventHandler(async (event) => {
+    if (closed) {
+      event.res.status = 503
+      return openAIError('The gateway is shutting down.', 'server_error')
+    }
     const body = await event.req.json().catch(() => undefined) as unknown
     const request = chatCompletionRequest(body)
 
@@ -563,6 +558,7 @@ export function createGateway(options: GatewayOptions): GatewayApp {
         },
         onPending: (call, pendingTurn) => pendingTurns.set(call.id, pendingTurn),
         origin: origin ?? new URL(event.req.url).origin,
+        pool: pools.get(model.id)!,
         request,
         tools: selectedTools,
       })
@@ -625,7 +621,13 @@ export function createGateway(options: GatewayOptions): GatewayApp {
      * - {@link CompletionTurn.cancel}
      */
     async shutdown() {
-      await Promise.all([...activeTurns].map(turn => turn.cancel(new Error('The gateway is shutting down.'))))
+      closed = true
+      await Promise.all([
+        ...[...activeTurns].map(turn => turn.cancel(new Error('The gateway is shutting down.'))),
+        ...[
+          ...pools.values(),
+        ].map(pool => pool.close()),
+      ])
       bridges.clear()
       pendingTurns.clear()
     },
@@ -640,7 +642,7 @@ export async function startGateway(options: GatewayOptions): Promise<GatewayServ
     port: 0,
     silent: true,
   }).ready()
-  let stopped = false
+  let shutdown: Promise<void> | undefined
 
   return {
     endpoint: new URL('/v1/', server.url).href,
@@ -661,53 +663,17 @@ export async function startGateway(options: GatewayOptions): Promise<GatewayServ
      * - `Server.close`
      */
     async shutdown() {
-      if (stopped) {
-        return
-      }
-
-      stopped = true
-      await app.shutdown()
-      await server.close(true)
+      shutdown ??= (async () => {
+        try {
+          await app.shutdown()
+        }
+        finally {
+          await server.close(true)
+        }
+      })()
+      await shutdown
     },
   }
-}
-
-/**
- * Allows an agent to invoke only the request-scoped tools supplied by the OpenAI caller.
- *
- * Triggering workflow:
- *
- * {@link CompletionTurn.#run}
- *   -> ACP `session/request_permission`
- *     -> {@link authorizeRequestTools}
- *
- * The ACP Codex adapter marks MCP tool approvals with `is_mcp_tool_approval`. Other
- * permission requests can execute commands or edit files, so they remain cancelled.
- *
- * Upstream:
- * - {@link CompletionTurn.#run}
- *
- * Downstream:
- * - ACP permission response
- */
-function authorizeRequestTools(client: ClientApp): ClientApp {
-  return client.onRequest(methods.client.session.requestPermission, ({ params }) => {
-    const meta = params._meta
-    const allowOnce = params.options.find(option => option.kind === 'allow_once')
-
-    if (isRecord(meta) && meta.is_mcp_tool_approval === true && allowOnce) {
-      return {
-        outcome: {
-          optionId: allowOnce.optionId,
-          outcome: 'selected',
-        },
-      }
-    }
-
-    return {
-      outcome: { outcome: 'cancelled' },
-    }
-  })
 }
 
 async function bufferCompletion(
@@ -791,16 +757,6 @@ function chatCompletionRequest(value: unknown): ChatCompletionRequest | undefine
     toolChoice,
     tools,
   }
-}
-
-function connectWith<T>(
-  client: ClientApp,
-  connection: GatewayModelConnection,
-  operation: (context: ClientContext) => Promise<T>,
-): Promise<T> {
-  return connection.kind === 'agent-app'
-    ? client.connectWith(connection.agent, operation)
-    : client.connectWith(connection.stream, operation)
 }
 
 function deferToolCall(
