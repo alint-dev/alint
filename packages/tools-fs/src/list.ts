@@ -1,4 +1,5 @@
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 
 import { glob } from 'tinyglobby'
 
@@ -48,12 +49,20 @@ export function resolveContainedDirectory(cwd: string, directory: string | undef
   }
 
   const candidate = resolve(projectRoot, directory)
-  const rel = relative(projectRoot, candidate)
 
   // Models frequently pass "/" intending project root, which path.resolve turns into the OS root
   // and causes tinyglobby to walk the entire filesystem until V8 runs out of memory.
-  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+  if (isOutsideRoot(projectRoot, candidate)) {
     throw new Error(`Directory "${directory}" is outside the project root. Pass a path relative to the project root, or "." for the root.`)
+  }
+
+  // tinyglobby's followSymbolicLinks: false only prevents traversing symlinks beneath cwd;
+  // passing a symlinked directory directly as cwd still escapes the project root unless we
+  // verify the canonical target path as well.
+  const realRoot = realpathOrNearestAncestor(projectRoot)
+  const realCandidate = realpathOrNearestAncestor(candidate)
+  if (realRoot && realCandidate && isOutsideRoot(realRoot, realCandidate)) {
+    throw new Error(`Directory "${directory}" resolves outside the project root via symlink. Pass a directory contained inside the project root.`)
   }
 
   return candidate
@@ -94,4 +103,25 @@ function assertRelativePatterns(patterns: readonly string[] | string | undefined
   return typeof patterns === 'string'
     ? patterns
     : list
+}
+
+function isOutsideRoot(root: string, target: string): boolean {
+  const rel = relative(root, target)
+  return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+}
+
+function realpathOrNearestAncestor(targetPath: string): string | undefined {
+  let current = targetPath
+  while (true) {
+    try {
+      return realpathSync(current)
+    }
+    catch {
+      const parent = dirname(current)
+      if (parent === current) {
+        return undefined
+      }
+      current = parent
+    }
+  }
 }
