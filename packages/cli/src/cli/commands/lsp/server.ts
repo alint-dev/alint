@@ -231,6 +231,11 @@ export async function startLspServer(io: CliIo): Promise<number> {
       return
     }
 
+    if (command !== RUN_FILE_COMMAND && command !== RUN_WORKSPACE_COMMAND) {
+      connection.console.error(`Unknown command: ${command}`)
+      return
+    }
+
     // The client sends the active document URI as the command argument.
     const inputs = command === RUN_FILE_COMMAND
       ? args?.filter((value): value is string => typeof value === 'string')
@@ -238,6 +243,20 @@ export async function startLspServer(io: CliIo): Promise<number> {
 
     if (command === RUN_FILE_COMMAND && (inputs === undefined || inputs.length === 0)) {
       connection.console.error(`${RUN_FILE_COMMAND} needs a document URI.`)
+      return
+    }
+
+    // Route single-file runs only to folders that own at least one requested URI. Other folders
+    // must not queue a run or spend tokens on a fallback workspace pass.
+    const openFolders = [
+      ...folders.values(),
+    ]
+    const targetFolders = inputs === undefined
+      ? openFolders
+      : openFolders.filter(folder => inputs.some(uri => folder.contains(uri)))
+
+    if (inputs !== undefined && targetFolders.length === 0) {
+      connection.console.error(`${RUN_FILE_COMMAND} needs a file inside an open workspace folder.`)
       return
     }
 
@@ -260,9 +279,7 @@ export async function startLspServer(io: CliIo): Promise<number> {
     reporter.token.onCancellationRequested(() => controller.abort())
 
     try {
-      await Promise.all([
-        ...folders.values(),
-      ].map(async (folder) => {
+      await Promise.all(targetFolders.map(async (folder) => {
         try {
           await folder.runExplicit({
             inputs,

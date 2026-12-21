@@ -218,10 +218,10 @@ export async function createFolderSession(
     }
   }
 
-  const runOnce = async (runOptions: RunExplicitOptions): Promise<void> => {
-    const runPaths = runOptions.inputs
-      ?.map(uri => toRunPath(uri, paths))
-      .filter(path => path !== undefined)
+  const runOnce = async (
+    runPaths: string[] | undefined,
+    runOptions: RunExplicitOptions,
+  ): Promise<void> => {
     const changed = new Set<string>()
 
     const merge = (result: RunResult): void => {
@@ -327,10 +327,20 @@ export async function createFolderSession(
       await replaced.shutdown()
     },
     runExplicit: (runOptions) => {
+      const runPaths = runOptions.inputs
+        ?.map(uri => toRunPath(uri, paths))
+        .filter((path): path is string => path !== undefined)
+
+      // When the caller named specific URIs and none belong to this folder, skip the run instead of
+      // passing an empty array (which discovery expands to `.` and runs the entire folder).
+      if (runPaths !== undefined && runPaths.length === 0) {
+        return Promise.resolve()
+      }
+
       // Wait for the run in flight. A failed run must not stop the runs behind it.
       explicitRun = explicitRun
         .catch(() => {})
-        .then(() => runOnce(runOptions))
+        .then(() => runOnce(runPaths, runOptions))
 
       return explicitRun
     },
@@ -449,15 +459,29 @@ function toDocumentUri(filePath: string, paths: { cwd: string, folderPath: strin
 /**
  * Converts a document URI into the path a run uses. The inverse of `toDocumentUri`.
  *
- * Returns undefined for a URI outside this folder. A server with several folders uses that to find
- * the folder that owns the file.
+ * Returns undefined for non-file, malformed, or out-of-folder URIs. A server with several folders
+ * uses that to find the folder that owns the file without crashing on virtual documents such as
+ * `untitled:` or `git:`.
  */
 function toRunPath(uri: string, paths: { cwd: string, folderPath: string }): string | undefined {
-  const filePath = fileURLToPath(uri)
+  const filePath = tryFileUrlToPath(uri)
 
-  if (!filePath.startsWith(`${paths.folderPath}${sep}`)) {
+  if (filePath === undefined || !filePath.startsWith(`${paths.folderPath}${sep}`)) {
     return undefined
   }
 
   return join(paths.cwd, relative(paths.folderPath, filePath))
+}
+
+function tryFileUrlToPath(uri: string): string | undefined {
+  if (!/^file:/i.test(uri)) {
+    return undefined
+  }
+
+  try {
+    return fileURLToPath(uri)
+  }
+  catch {
+    return undefined
+  }
 }
