@@ -3045,6 +3045,165 @@ describe('runAlint', () => {
       })
     })
 
+    it('hashes provider cacheKey instead of ephemeral endpoint while keeping standard endpoint hashing intact', async () => {
+      const root = await mkdtemp(join(tmpdir(), 'alint-cache-provider-cache-key-'))
+      const filePath = join(root, 'demo.ts')
+      const cachePath = join(root, '.alintcache')
+      let handlerCalls = 0
+
+      await writeFile(filePath, 'export function load() {}\n')
+
+      const rule = defineRule({
+        create: ctx => ({
+          onTargetFunction: async (target) => {
+            handlerCalls += 1
+            const model = await ctx.model('mixed/codex')
+
+            ctx.report({
+              filePath: target.file.path,
+              message: `loaded by ${model.id}`,
+            })
+          },
+        }),
+        languages: 'any',
+      })
+      const config = createConfig({ 'prefer-load': rule }, { 'company/prefer-load': 'warn' })
+
+      const setupWith = (options: {
+        acpCacheKey: unknown
+        acpEndpoint: string
+        remoteEndpoint?: string
+      }): SetupConfig => ({
+        providers: [
+          {
+            endpoint: options.remoteEndpoint ?? 'https://models.example/v1',
+            id: 'mixed',
+            models: [
+              { id: 'remote' },
+            ],
+            type: 'openai-compatible',
+          },
+          {
+            cacheKey: options.acpCacheKey,
+            endpoint: options.acpEndpoint,
+            id: 'mixed',
+            models: [
+              { id: 'codex' },
+            ],
+            type: 'openai-compatible',
+          },
+        ],
+        version: 1,
+      })
+
+      await runAlint({
+        config,
+        files: [filePath],
+        runner: {
+          cache: { location: cachePath },
+        },
+        setupConfig: setupWith({
+          acpCacheKey: { command: 'codex-acp', driver: 'acp', id: 'mixed' },
+          acpEndpoint: 'http://127.0.0.1:41001/v1/',
+        }),
+      })
+
+      // Same cacheKey with a new ephemeral loopback port hits both cacheOnly and normal runs.
+      const cacheOnlyHit = await runAlint({
+        cacheOnly: true,
+        config,
+        files: [filePath],
+        runner: {
+          cache: { location: cachePath },
+        },
+        setupConfig: setupWith({
+          acpCacheKey: { command: 'codex-acp', driver: 'acp', id: 'mixed' },
+          acpEndpoint: 'http://127.0.0.1:41002/v1/',
+        }),
+      })
+
+      expect(cacheOnlyHit.execution.cached).toBe(1)
+      expect(cacheOnlyHit.execution.skipped).toBe(0)
+      expect(cacheOnlyHit.diagnostics[0]).toMatchObject({
+        cached: true,
+        message: 'loaded by codex',
+      })
+      expect(handlerCalls).toBe(1)
+
+      // Changing cacheKey invalidates even when the endpoint happens to stay identical.
+      const invalidatedByCacheKey = await runAlint({
+        config,
+        files: [filePath],
+        runner: {
+          cache: { location: cachePath },
+        },
+        setupConfig: setupWith({
+          acpCacheKey: { command: 'codex-acp-v2', driver: 'acp', id: 'mixed' },
+          acpEndpoint: 'http://127.0.0.1:41002/v1/',
+        }),
+      })
+
+      expect(invalidatedByCacheKey.execution.cached).toBe(0)
+      expect(invalidatedByCacheKey.execution.completed).toBe(1)
+      expect(handlerCalls).toBe(2)
+
+      // Standard providers without cacheKey still invalidate when their endpoint changes.
+      const invalidatedByRemoteEndpoint = await runAlint({
+        config,
+        files: [filePath],
+        runner: {
+          cache: { location: cachePath },
+        },
+        setupConfig: setupWith({
+          acpCacheKey: { command: 'codex-acp-v2', driver: 'acp', id: 'mixed' },
+          acpEndpoint: 'http://127.0.0.1:41003/v1/',
+          remoteEndpoint: 'https://models-v2.example/v1',
+        }),
+      })
+
+      expect(invalidatedByRemoteEndpoint.execution.cached).toBe(0)
+      expect(invalidatedByRemoteEndpoint.execution.completed).toBe(1)
+      expect(handlerCalls).toBe(3)
+    })
+
+    it('preserves the exact modelHash for providers without cacheKey', async () => {
+      const root = await mkdtemp(join(tmpdir(), 'alint-cache-standard-model-hash-'))
+      const filePath = join(root, 'demo.ts')
+      const cachePath = join(root, '.alintcache')
+      const setupConfig = createSetupConfig()
+
+      await writeFile(filePath, 'export function load() {}\n')
+
+      const rule = defineRule({
+        create: ctx => ({
+          onTargetFunction: (target) => {
+            ctx.report({ filePath: target.file.path, message: 'checked' })
+          },
+        }),
+        languages: 'any',
+      })
+
+      await runAlint({
+        config: createConfig({ 'prefer-load': rule }, { 'company/prefer-load': 'warn' }),
+        defaultModel: 'default',
+        files: [filePath],
+        runner: {
+          cache: { location: cachePath },
+        },
+        setupConfig,
+      })
+
+      const cacheFile = await readCacheBody(cachePath)
+      const entry = Object.values(cacheFile.entries)[0]
+
+      expect(entry?.fingerprint.modelHash).toBe(stableHash({
+        defaultModel: 'default',
+        modelOverride: undefined,
+        outputLanguage: undefined,
+        setupConfig,
+      }))
+    })
+
     it('reuses existing rule entries when another rule is enabled', async () => {
       const root = await mkdtemp(join(tmpdir(), 'alint-cache-added-rule-'))
       const filePath = join(root, 'demo.txt')

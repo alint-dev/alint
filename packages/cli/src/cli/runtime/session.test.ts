@@ -112,8 +112,8 @@ describe('createRunSession', () => {
   })
 
   it('starts no loopback gateway when no provider declares ACP models', async () => {
-    // normalizeSetupConfig calls the ACP adapter only for a provider that has ACP models. The
-    // gateway endpoint holds a per-process port, and setupConfig is hashed into the cache key.
+    // normalizeSetupConfig calls the ACP adapter only for a provider that has ACP models,
+    // avoiding unnecessary loopback listeners when all models are ordinary HTTP providers.
     const io = await createTestIo()
     await writeFixture(io.cwd)
     await writeSetupConfig(getGlobalSetupConfigPath(io.env ?? process.env), {
@@ -235,6 +235,355 @@ describe('createRunSession', () => {
     }
     finally {
       await session.shutdown()
+    }
+  })
+
+  it('reuses cached results across separate sessions when an ACP provider binds a new loopback port', async () => {
+    const io = await createTestIo()
+    const cachePath = join(io.cwd, '.alintcache')
+    let handlerCalls = 0
+
+    await writeFile(join(io.cwd, 'demo.ts'), 'export function load() {\n  return 1\n}\n')
+    await writeSetupConfig(getGlobalSetupConfigPath(io.env ?? process.env), {
+      providers: [
+        {
+          endpoint: 'https://models.example/v1',
+          id: 'mixed',
+          models: [
+            { id: 'remote' },
+            {
+              args: ['--stdio'],
+              command: 'unused-acp-agent',
+              driver: 'acp',
+              env: { ACP_PROFILE: 'default' },
+              id: 'codex',
+            },
+          ],
+          type: 'openai-compatible',
+        },
+      ],
+      version: 1,
+    })
+
+    const config: AlintConfig = alintCore.defineConfig([
+      {
+        files: ['**/*.ts'],
+        plugins: {
+          company: alintCore.definePlugin({
+            rules: {
+              'prefer-load': alintCore.defineRule({
+                create: ctx => ({
+                  onTargetFunction: async (target) => {
+                    handlerCalls += 1
+                    const model = await ctx.model('mixed/codex')
+                    ctx.report({
+                      filePath: target.file.path,
+                      loc: target.loc,
+                      message: `checked with ${model.id}`,
+                    })
+                  },
+                }),
+                languages: 'any',
+              }),
+            },
+          }),
+        },
+        rules: {
+          'company/prefer-load': 'warn',
+        },
+      },
+    ])
+
+    const firstSession = await createRunSession(io, { config })
+    let firstEndpoint: string | undefined
+
+    try {
+      firstEndpoint = firstSession.setupConfig.providers[1]?.endpoint
+      const firstResult = await firstSession.run({
+        inputs: ['demo.ts'],
+        runner: {
+          cache: { location: cachePath },
+        },
+      })
+
+      expect(firstResult.execution.completed).toBe(1)
+      expect(firstResult.execution.cached).toBe(0)
+      expect(handlerCalls).toBe(1)
+    }
+    finally {
+      await firstSession.shutdown()
+    }
+
+    const secondSession = await createRunSession({
+      ...io,
+      env: { ...io.env, UNRELATED_SHELL_SESSION: 'different-process' },
+    }, { config })
+
+    try {
+      const secondEndpoint = secondSession.setupConfig.providers[1]?.endpoint
+
+      expect(firstEndpoint).toMatch(/^http:\/\/127\.0\.0\.1:/)
+      expect(secondEndpoint).toMatch(/^http:\/\/127\.0\.0\.1:/)
+      expect(secondEndpoint).not.toBe(firstEndpoint)
+
+      // Simulates an editor/LSP cacheOnly pass reading what a prior CLI process wrote.
+      const cacheOnlyResult = await secondSession.run({
+        cacheOnly: true,
+        inputs: ['demo.ts'],
+        runner: {
+          cache: { location: cachePath },
+        },
+      })
+
+      expect(cacheOnlyResult.execution.cached).toBe(1)
+      expect(cacheOnlyResult.execution.skipped).toBe(0)
+      expect(cacheOnlyResult.diagnostics).toHaveLength(1)
+      expect(cacheOnlyResult.diagnostics[0]).toMatchObject({
+        cached: true,
+        message: 'checked with codex',
+      })
+
+      // Simulates a subsequent CLI process reusing the warm cache instead of re-running rules.
+      const secondResult = await secondSession.run({
+        inputs: ['demo.ts'],
+        runner: {
+          cache: { location: cachePath },
+        },
+      })
+
+      expect(secondResult.execution.cached).toBe(1)
+      expect(secondResult.execution.completed).toBe(0)
+      expect(handlerCalls).toBe(1)
+    }
+    finally {
+      await secondSession.shutdown()
+    }
+  })
+
+  it('reuses cached results for non-ACP rules when an ACP provider is present in setup config', async () => {
+    const io = await createTestIo()
+    const cachePath = join(io.cwd, '.alintcache')
+    let handlerCalls = 0
+
+    await writeFile(join(io.cwd, 'demo.ts'), 'export function load() {\n  return 1\n}\n')
+    await writeSetupConfig(getGlobalSetupConfigPath(io.env ?? process.env), {
+      providers: [
+        {
+          endpoint: 'https://models.example/v1',
+          id: 'remote',
+          models: [
+            { id: 'small' },
+          ],
+          type: 'openai-compatible',
+        },
+        {
+          id: 'local-acp',
+          models: [
+            { command: 'unused-acp-agent', driver: 'acp', id: 'codex' },
+          ],
+        },
+      ],
+      version: 1,
+    })
+
+    const config: AlintConfig = alintCore.defineConfig([
+      {
+        files: ['**/*.ts'],
+        plugins: {
+          company: alintCore.definePlugin({
+            rules: {
+              'prefer-load': alintCore.defineRule({
+                create: ctx => ({
+                  onTargetFunction: async (target) => {
+                    handlerCalls += 1
+                    const model = await ctx.model('remote/small')
+                    ctx.report({
+                      filePath: target.file.path,
+                      loc: target.loc,
+                      message: `checked with ${model.id}`,
+                    })
+                  },
+                }),
+                languages: 'any',
+              }),
+            },
+          }),
+        },
+        rules: {
+          'company/prefer-load': 'warn',
+        },
+      },
+    ])
+
+    const firstSession = await createRunSession(io, { config })
+    try {
+      await firstSession.run({
+        inputs: ['demo.ts'],
+        runner: {
+          cache: { location: cachePath },
+        },
+      })
+      expect(handlerCalls).toBe(1)
+    }
+    finally {
+      await firstSession.shutdown()
+    }
+
+    const secondSession = await createRunSession(io, { config })
+    try {
+      const result = await secondSession.run({
+        inputs: ['demo.ts'],
+        runner: {
+          cache: { location: cachePath },
+        },
+      })
+      expect(result.execution.cached).toBe(1)
+      expect(result.execution.completed).toBe(0)
+      expect(handlerCalls).toBe(1)
+    }
+    finally {
+      await secondSession.shutdown()
+    }
+  })
+
+  it.each([
+    {
+      label: 'command',
+      nextModel: {
+        args: ['--stdio'],
+        command: 'updated-acp-agent',
+        cwd: '.',
+        driver: 'acp' as const,
+        env: { ACP_PROFILE: 'default' },
+        id: 'codex',
+      },
+    },
+    {
+      label: 'args',
+      nextModel: {
+        args: ['--stdio', '--fast'],
+        command: 'unused-acp-agent',
+        cwd: '.',
+        driver: 'acp' as const,
+        env: { ACP_PROFILE: 'default' },
+        id: 'codex',
+      },
+    },
+    {
+      label: 'cwd',
+      nextModel: {
+        args: ['--stdio'],
+        command: 'unused-acp-agent',
+        cwd: './nested',
+        driver: 'acp' as const,
+        env: { ACP_PROFILE: 'default' },
+        id: 'codex',
+      },
+    },
+    {
+      label: 'env',
+      nextModel: {
+        args: ['--stdio'],
+        command: 'unused-acp-agent',
+        cwd: '.',
+        driver: 'acp' as const,
+        env: { ACP_PROFILE: 'strict' },
+        id: 'codex',
+      },
+    },
+  ])('invalidates cross-session cache when ACP model $label changes', async ({ nextModel }) => {
+    const io = await createTestIo()
+    const cachePath = join(io.cwd, '.alintcache')
+    const setupPath = getGlobalSetupConfigPath(io.env ?? process.env)
+    let handlerCalls = 0
+
+    await writeFile(join(io.cwd, 'demo.ts'), 'export function load() {\n  return 1\n}\n')
+    await writeSetupConfig(setupPath, {
+      providers: [
+        {
+          id: 'acp-only',
+          models: [
+            {
+              args: ['--stdio'],
+              command: 'unused-acp-agent',
+              cwd: '.',
+              driver: 'acp',
+              env: { ACP_PROFILE: 'default' },
+              id: 'codex',
+            },
+          ],
+        },
+      ],
+      version: 1,
+    })
+
+    const config: AlintConfig = alintCore.defineConfig([
+      {
+        files: ['**/*.ts'],
+        plugins: {
+          company: alintCore.definePlugin({
+            rules: {
+              'prefer-load': alintCore.defineRule({
+                create: ctx => ({
+                  onTargetFunction: (target) => {
+                    handlerCalls += 1
+                    ctx.report({
+                      filePath: target.file.path,
+                      loc: target.loc,
+                      message: `run ${handlerCalls}`,
+                    })
+                  },
+                }),
+                languages: 'any',
+              }),
+            },
+          }),
+        },
+        rules: {
+          'company/prefer-load': 'warn',
+        },
+      },
+    ])
+
+    const firstSession = await createRunSession(io, { config })
+    try {
+      const firstResult = await firstSession.run({
+        inputs: ['demo.ts'],
+        runner: {
+          cache: { location: cachePath },
+        },
+      })
+      expect(firstResult.execution.completed).toBe(1)
+      expect(handlerCalls).toBe(1)
+    }
+    finally {
+      await firstSession.shutdown()
+    }
+
+    await writeSetupConfig(setupPath, {
+      providers: [
+        {
+          id: 'acp-only',
+          models: [nextModel],
+        },
+      ],
+      version: 1,
+    })
+
+    const secondSession = await createRunSession(io, { config })
+    try {
+      const secondResult = await secondSession.run({
+        inputs: ['demo.ts'],
+        runner: {
+          cache: { location: cachePath },
+        },
+      })
+      expect(secondResult.execution.cached).toBe(0)
+      expect(secondResult.execution.completed).toBe(1)
+      expect(handlerCalls).toBe(2)
+    }
+    finally {
+      await secondSession.shutdown()
     }
   })
 })

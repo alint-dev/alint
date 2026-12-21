@@ -73,8 +73,8 @@ export async function createRunSession(
   const startAdapters = options.startModelAdapters ?? startModelAdapters
   const runtime = await startAdapters(fileSetupConfig, io)
 
-  // core hashes setupConfig into modelHash, and normalization can embed a per-process ACP port.
-  // Normalize once, or each run gets a different cache key.
+  // Start and normalize model adapters once per session so every run reuses the same runtime
+  // setupConfig and loopback gateways instead of spawning adapters on each pass.
   const { setupConfig } = runtime
   let shutdown: Promise<void> | undefined
 
