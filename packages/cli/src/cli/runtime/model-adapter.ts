@@ -85,6 +85,7 @@ function createAcpAdapter(io: CliIo): AcpAdapter {
       shutdowns.push(gateway.shutdown)
 
       return {
+        cacheKey: createAcpProviderCacheKey(provider, io.cwd),
         endpoint: gateway.endpoint,
         type: 'openai-compatible',
       }
@@ -92,6 +93,28 @@ function createAcpAdapter(io: CliIo): AcpAdapter {
     shutdown: async () => {
       await Promise.all(shutdowns.map(shutdown => shutdown()))
     },
+  }
+}
+
+/**
+ * Builds a process-independent cache identity for an ACP provider.
+ *
+ * Excludes the ephemeral loopback gateway port and ambient process environment so separate CLI
+ * runs and LSP passes share cache entries when the semantic ACP command configuration matches.
+ */
+function createAcpProviderCacheKey(provider: AcpProviderConfig, cwd: string) {
+  return {
+    driver: 'acp' as const,
+    id: provider.id,
+    models: provider.models.map(model => ({
+      args: model.args ?? [],
+      command: model.command,
+      cwd: resolve(cwd, model.cwd ?? '.'),
+      env: model.env && Object.keys(model.env).length > 0
+        ? { ...model.env }
+        : undefined,
+      id: model.id,
+    })),
   }
 }
 

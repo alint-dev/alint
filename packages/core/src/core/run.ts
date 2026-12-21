@@ -1,4 +1,4 @@
-import type { SetupConfig } from '../config/types'
+import type { ProviderDefinition, SetupConfig } from '../config/types'
 import type { CacheRunContext, RuleJobOutcome } from './execution/types'
 import type { AlintFileFailure, AlintRunFailure, InferenceUsageRecord, RunOptions, RunResult, RunUsage, RunUsageTotals } from './types'
 
@@ -97,7 +97,7 @@ export async function runAlint(options: RunOptions = {}): Promise<RunResult> {
         : undefined,
       modelOverride: options.modelOverride,
       outputLanguage: options.outputLanguage,
-      setupConfig,
+      setupConfig: setupConfigForModelHash(setupConfig),
     }),
   }
   const createRuntimes = (input: { agent?: typeof preparation.files[number]['agent'], rules: typeof preparation.files[number]['rules'], settings: Record<string, unknown> }) => createRuleRuntimes({
@@ -315,6 +315,24 @@ function runUsage(outcomes: RuleJobOutcome[]): RunUsage {
           cached: usageTotals(cached),
         }
       : {}),
+  }
+}
+
+function setupConfigForModelHash(setupConfig: SetupConfig) {
+  if (!setupConfig.providers.some(provider => provider.cacheKey !== undefined))
+    return setupConfig
+
+  return {
+    ...setupConfig,
+    providers: setupConfig.providers.map((provider): Omit<ProviderDefinition, 'endpoint'> | ProviderDefinition => {
+      if (provider.cacheKey === undefined)
+        return provider
+
+      // Adapter-backed providers bind an ephemeral loopback endpoint per process; hash their
+      // explicit cacheKey in its place so cache entries survive across CLI runs and LSP passes.
+      const { endpoint: _endpoint, ...stableProvider } = provider
+      return stableProvider
+    }),
   }
 }
 

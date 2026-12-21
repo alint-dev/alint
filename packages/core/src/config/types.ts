@@ -1,6 +1,12 @@
 export type ModelSize = 'large' | 'medium' | 'small'
 
 export interface ProviderDefinition {
+  /**
+   * Stable cache identity for adapter-backed providers whose runtime `endpoint` is ephemeral
+   * (such as a per-process loopback ACP gateway). When defined, core hashes this value in place
+   * of `endpoint` when computing `modelHash`.
+   */
+  cacheKey?: unknown
   endpoint: string
   headers?: Record<string, string>
   id: string

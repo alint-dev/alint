@@ -83,4 +83,53 @@ describe('normalize setup config', () => {
       },
     ])
   })
+
+  it('forwards adapter cacheKey onto normalized ACP provider definitions', async () => {
+    const cacheKey = {
+      driver: 'acp',
+      id: 'mixed',
+      models: [
+        {
+          args: ['--stdio'],
+          command: 'codex-acp',
+          cwd: '/workspace',
+          id: 'codex',
+        },
+      ],
+    }
+    const acp = vi.fn().mockResolvedValue({
+      cacheKey,
+      endpoint: 'http://127.0.0.1:4321/v1/',
+      type: 'openai-compatible' as const,
+    })
+
+    const config = await normalizeSetupConfig({
+      providers: [
+        {
+          id: 'mixed',
+          models: [
+            {
+              args: ['--stdio'],
+              command: 'codex-acp',
+              driver: 'acp',
+              id: 'codex',
+            },
+          ],
+        },
+      ],
+      version: 1,
+    }, { acp })
+
+    expect(config.providers).toEqual([
+      {
+        cacheKey,
+        endpoint: 'http://127.0.0.1:4321/v1/',
+        id: 'mixed',
+        models: [
+          { id: 'codex' },
+        ],
+        type: 'openai-compatible',
+      },
+    ])
+  })
 })

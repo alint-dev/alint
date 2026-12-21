@@ -15,6 +15,8 @@ export interface AcpProviderConfig {
 }
 
 export interface ModelAdapterProvider {
+  /** Stable cache identity hashed by core in place of an ephemeral runtime `endpoint`. */
+  cacheKey?: unknown
   endpoint: string
   headers?: Record<string, string>
   type: ProviderDefinition['type']
@@ -137,12 +139,16 @@ function providerFromAdapter(
   provider: ModelAdapterProvider,
 ): ProviderDefinition {
   return {
-    ...provider,
+    ...(provider.cacheKey === undefined
+      ? {}
+      : { cacheKey: provider.cacheKey }),
+    endpoint: provider.endpoint,
     headers: provider.headers
       ? { ...provider.headers }
       : undefined,
     id,
     models: [],
+    type: provider.type,
   }
 }
 
