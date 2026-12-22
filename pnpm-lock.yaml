@@ -276,8 +276,8 @@ catalogs:
       specifier: ^3.0.2
       version: 3.0.2
     gitignore-fs:
-      specifier: ^2.2.3
-      version: 2.2.3
+      specifier: ^2.2.5
+      version: 2.2.5
     h3:
       specifier: 2.0.1-rc.25
       version: 2.0.1-rc.25
@@ -613,7 +613,7 @@ importers:
         version: 3.0.2
       gitignore-fs:
         specifier: 'catalog:'
-        version: 2.2.3
+        version: 2.2.5
       minimatch:
         specifier: 'catalog:'
         version: 10.2.6
@@ -4097,8 +4097,8 @@ packages:
   github-slugger@2.0.0:
     resolution: {integrity: sha512-IaOQ9puYtjrkq7Y0Ygl9KDZnrf/aiUJYUpVf89y8kyaxbRG7Y1SrX/jaumrv81vc61+kiMempujsM3Yw7w5qcw==}
 
-  gitignore-fs@2.2.3:
-    resolution: {integrity: sha512-vtn7q3muS7Q+rTf6SZ+k8QBwGaTl4DcdcBa13Ec6VdVoBTGa0EmP4EMdhYx0aGitaLPHWERc8RDwde8e7nGBiQ==}
+  gitignore-fs@2.2.5:
+    resolution: {integrity: sha512-3GUkJNz5yNRRSY4XA754Rt9Uqk5KzByvka+Y3m7ZIxnJwBPchPnKW3C7HgE71UzFXsUjIqwbQcrQrEzVD1S7xg==}
     engines: {node: '>=16'}
 
   glob-parent@6.0.2:
@@ -4194,6 +4194,10 @@ packages:
 
   ignore@5.3.2:
     resolution: {integrity: sha512-hsBTNUqQTDwkWtcdYI2i06Y/nUBEsNEDJKjWdigLvegy8kDuJAS8uRlpkkcQpyEXL0Z/pjDy5HBmMjRCJ2gq+g==}
+    engines: {node: '>= 4'}
+
+  ignore@7.0.17:
+    resolution: {integrity: sha512-0c3zcBRlWmcKhcIQWckzkYncJRv5HHB8O32wO/FcWL8DDXWDJgiEF6SX9ThbTv5h/eZ+xJK+VvDjjQ+cQJhp3Q==}
     engines: {node: '>= 4'}
 
   ignore@7.0.6:
@@ -8669,11 +8673,11 @@ snapshots:
 
   github-slugger@2.0.0: {}
 
-  gitignore-fs@2.2.3:
+  gitignore-fs@2.2.5:
     dependencies:
       '@babel/runtime': 7.29.7
       babel-plugin-add-module-exports: 1.0.4
-      ignore: 5.3.2
+      ignore: 7.0.17
       promisify-child-process: 4.1.2
 
   glob-parent@6.0.2:
@@ -8778,6 +8782,8 @@ snapshots:
       reserved-identifiers: 1.2.0
 
   ignore@5.3.2: {}
+
+  ignore@7.0.17: {}
 
   ignore@7.0.6: {}
 

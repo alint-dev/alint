@@ -1,11 +1,12 @@
 import type { RunResult } from '@alint-js/core'
 
-import { chmod, mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { getGlobalSetupConfigPath, getProjectSetupConfigPath, writeSetupConfig } from '@alint-js/config'
+import { x } from 'tinyexec'
 import { describe, expect, it, vi } from 'vitest'
 
 import * as alintCore from '@alint-js/core'
@@ -2545,6 +2546,77 @@ export default [
     expect(diagnostics.map((diagnostic: { filePath: string }) => diagnostic.filePath)).toEqual([
       join(io.cwd, 'src/demo.txt'),
     ])
+  })
+
+  // https://github.com/alint-dev/alint/issues/95
+  it('schedules files inside a linked worktree ignored by its main checkout (Issue #95)', async () => {
+    const io = await createTestIo()
+    const root = await realpath(io.cwd)
+    const linked = join(root, 'worktrees/linked')
+    const configHome = io.env?.XDG_CONFIG_HOME
+    async function git(args: string[]): Promise<void> {
+      await x('git', args, {
+        nodeOptions: { cwd: root },
+        nodePath: false,
+        throwOnError: true,
+      })
+    }
+    async function planned(cwd: string, input: string): Promise<number> {
+      io.cwd = cwd
+      io.stdoutText = ''
+      io.stderrText = ''
+      expect(await executeCli([
+        'node',
+        'alint',
+        input,
+        '--format',
+        'json',
+        '--cache-only',
+      ], io)).toBe(0)
+      const { planned, skipped } = JSON.parse(io.stdoutText).execution
+      expect(skipped).toBe(planned)
+      return planned
+    }
+
+    try {
+      await git(['init'])
+      await writeFile(join(root, '.gitignore'), 'worktrees/\nignored.ts\n')
+      await writeCacheFixture(root, 'ignore: { gitignore: true },')
+      await git([
+        'add',
+        '.gitignore',
+        'alint.config.ts',
+        'demo.ts',
+      ])
+      await git([
+        '-c',
+        'user.email=test@example.com',
+        '-c',
+        'user.name=Test',
+        '-c',
+        'commit.gpgSign=false',
+        'commit',
+        '-m',
+        'initial',
+      ])
+      await git(['worktree', 'add', '--detach', linked])
+      for (const cwd of [root, linked])
+        await writeFile(join(cwd, 'ignored.ts'), 'export function ignored() {}\n')
+
+      const mainFile = await planned(root, 'demo.ts')
+      const ignoredFile = await planned(root, 'ignored.ts')
+      const linkedFile = await planned(linked, 'demo.ts')
+      const linkedIgnored = await planned(linked, 'ignored.ts')
+      expect(mainFile).toBeGreaterThan(0)
+      expect(ignoredFile).toBe(0)
+      expect(linkedIgnored).toBe(0)
+      expect(linkedFile).toBe(mainFile)
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+      if (configHome)
+        await rm(configHome, { force: true, recursive: true })
+    }
   })
 
   it('prunes ignored directories for positional directory inputs', async () => {
