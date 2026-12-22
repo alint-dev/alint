@@ -1,5 +1,6 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 
+import { isNodeErrorCode } from '@alint-js/utils/node'
 import { errorMessageFrom } from '@moeru/std'
 import { parsePatch } from 'diff'
 import { resolve } from 'pathe'
@@ -51,7 +52,7 @@ export async function findGitChanges(
   options: FindGitChangesOptions = {},
 ): Promise<GitChanges> {
   const diffBase = options.baseRef === undefined
-    ? 'HEAD'
+    ? await resolveHeadDiffBase(cwd)
     : await resolveMergeBase(cwd, options.baseRef)
 
   // Keep only readable source paths: deleted paths cannot be linted, and rename detection returns the new path.
@@ -65,11 +66,13 @@ export async function findGitChanges(
     diffBase,
     '--',
   ]
-  // Parse only added-line hunks. Disable color and external diff so `parsePatch` always receives standard unified diff.
+  // Parse only added-line hunks. Pin standard prefixes and disable color/external diff so `parsePatch` always receives `a/` and `b/` unified diffs.
   const changedLinePatchArgs = [
     'diff',
     '--no-color',
     '--no-ext-diff',
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
     '--unified=0',
     '--diff-filter=ACMRTUXB',
     '--find-renames',
@@ -92,21 +95,17 @@ export async function findGitChanges(
   const gitlinks = parseGitlinks(stagedEntries)
   const trackedFiles = withoutGitlinks(parseNullSeparatedPaths(tracked), gitlinks)
   const untrackedFiles = withoutGitlinks(parseNullSeparatedPaths(untracked), gitlinks)
-  const files = [
-    ...new Set([
-      ...trackedFiles,
-      ...untrackedFiles,
-    ]),
-  ].sort()
   const changedLines = changedLinesFromPatch(patch, gitlinks)
+  const readableUntrackedFiles: string[] = []
 
   await Promise.all(untrackedFiles.map(async (file) => {
-    const content = await readFile(resolve(cwd, file), 'utf8')
-    const lineCount = content.length === 0
-      ? 0
-      : content.split('\n').length - (content.endsWith('\n')
-        ? 1
-        : 0)
+    const lineCount = await readUntrackedFileLineCount(resolve(cwd, file))
+
+    if (lineCount === undefined) {
+      return
+    }
+
+    readableUntrackedFiles.push(file)
 
     if (lineCount > 0) {
       changedLines.set(file, [
@@ -114,6 +113,13 @@ export async function findGitChanges(
       ])
     }
   }))
+
+  const files = [
+    ...new Set([
+      ...trackedFiles,
+      ...readableUntrackedFiles,
+    ]),
+  ].sort()
 
   return { changedLines, files }
 }
@@ -216,6 +222,78 @@ function parseNullSeparatedPaths(output: string): string[] {
   return output.split('\0').filter(path => path.length > 0)
 }
 
+// Broken/circular symlinks, symlinked directories, and untracked nested Git repositories cannot be read as source files.
+async function readUntrackedFileLineCount(path: string): Promise<number | undefined> {
+  try {
+    const stats = await stat(path)
+
+    if (!stats.isFile()) {
+      return undefined
+    }
+
+    const content = await readFile(path, 'utf8')
+    return content.length === 0
+      ? 0
+      : content.split('\n').length - (content.endsWith('\n')
+        ? 1
+        : 0)
+  }
+  catch (error) {
+    if (
+      isNodeErrorCode(error, 'EISDIR')
+      || isNodeErrorCode(error, 'ELOOP')
+      || isNodeErrorCode(error, 'ENOENT')
+      || isNodeErrorCode(error, 'ENOTDIR')
+    ) {
+      return undefined
+    }
+
+    throw error
+  }
+}
+
+// An unborn HEAD (before the first commit or on an orphan branch) has no commit to diff against; fall back to the repository's empty tree object.
+async function resolveHeadDiffBase(cwd: string): Promise<string> {
+  const result = await x('git', [
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    'HEAD^{commit}',
+  ], {
+    nodeOptions: {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+    nodePath: false,
+    throwOnError: false,
+    timeout: gitTimeoutMs,
+  })
+
+  if (result.exitCode === 0) {
+    return 'HEAD'
+  }
+
+  if (result.exitCode !== 1) {
+    const message = result.stderr.trim()
+    throw new Error(message.length > 0
+      ? message
+      : `Git rev-parse exited with status ${result.exitCode ?? 'unknown'}.`)
+  }
+
+  const emptyTree = (await runGit(cwd, [
+    'hash-object',
+    '-t',
+    'tree',
+    '--stdin',
+  ])).trim()
+
+  if (emptyTree.length === 0) {
+    throw new Error('Git did not return an empty tree object id.')
+  }
+
+  return emptyTree
+}
+
 async function resolveMergeBase(cwd: string, baseRef: string): Promise<string> {
   const trimmedRef = baseRef.trim()
 
@@ -267,7 +345,10 @@ async function resolveMergeBase(cwd: string, baseRef: string): Promise<string> {
 
 async function runGit(cwd: string, args: string[]): Promise<string> {
   const result = await x('git', args, {
-    nodeOptions: { cwd },
+    nodeOptions: {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
     nodePath: false,
     throwOnError: true,
     timeout: gitTimeoutMs,
