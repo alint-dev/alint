@@ -177,6 +177,23 @@ describe('createTools', () => {
     expect(listed).not.toContain('outside.txt')
   })
 
+  it('rejects symlinked directory arguments that resolve outside the project root', async () => {
+    const { cwd, outsidePath } = await createProject()
+    const outsideDir = dirname(outsidePath)
+
+    await symlink(outsideDir, join(cwd, 'src/escape-link'))
+
+    await expect(toolNamed(cwd, 'list_files').execute({ directory: 'src/escape-link', patterns: '**/*.txt' })).rejects.toThrow(/outside the project root/i)
+    await expect(toolNamed(cwd, 'search_files').execute({ directory: 'src/escape-link', query: 'outside' })).rejects.toThrow(/outside the project root/i)
+    await expect(toolNamed(cwd, 'search_in_files').execute({ directory: 'src/escape-link', query: 'outside' })).rejects.toThrow(/outside the project root/i)
+    await expect(toolNamed(cwd, 'list_files').execute({ directory: 'src/escape-link/nonexistent' })).rejects.toThrow(/outside the project root/i)
+
+    // Symlinked directories that stay inside the project root remain allowed.
+    await symlink(join(cwd, 'src/alpha'), join(cwd, 'src/alpha-link'))
+    const listedInside = String(await toolNamed(cwd, 'list_files').execute({ directory: 'src/alpha-link', patterns: '**/*.txt' }))
+    expect(listedInside).toContain('keep.txt')
+  })
+
   it('coerces JSON-encoded string arrays passed to patterns and ignore', async () => {
     const { cwd } = await createProject()
 
