@@ -27,7 +27,18 @@ tool-call responses report zero usage because xsAI requires the OpenAI `usage` o
 
 ## How to use with a command
 
-`createCommandModel` uses `tinyexec` to start one ACP process per completion. `startGateway` owns the loopback HTTP server and closes active ACP processes when it shuts down.
+`createCommandModel` uses `tinyexec` to keep up to four ACP processes per model. Set
+`maxConnections` to change this limit. Extra requests wait for a free process. Each process
+initializes once, handles one turn at a time, and creates a fresh session for each independent
+completion. A deferred tool call holds its process until the caller returns the result or the
+continuation expires.
+
+The gateway closes the request's MCP bridge and remote session before reusing the connection.
+Agents must advertise `sessionCapabilities.close` for reuse. Other agents keep the existing
+one-process-per-turn behavior. Processes retire after 32 sessions to bound resources retained by
+agent runtimes. Errors, exits, and cancellation evict the process without replaying the request.
+`startGateway` owns the loopback HTTP server and waits for active and idle processes to stop
+on `shutdown()`. Keep this gateway alive for the whole CLI run.
 
 ```ts
 import { createCommandModel, startGateway } from '@alint-js/model-adapter-acp'
