@@ -5,7 +5,7 @@ import type {
   SetupModelDefinition,
 } from '@alint-js/core'
 
-import type { AcpModelConfig, ModelConfig, ProviderConfig, SetupConfig } from './types'
+import type { AcpConfigOptionValue, AcpModelConfig, ModelConfig, ProviderConfig, SetupConfig } from './types'
 
 import { parse as parseToml, stringify } from 'smol-toml'
 import { array, boolean, check, finite, integer, literal, minValue, nonEmpty, number, object, optional, parse, picklist, pipe, record, string, transform, undefined_, union, unknown, variant } from 'valibot'
@@ -25,26 +25,54 @@ const modelEntries = {
 
 const providerModelSchema = object(modelEntries)
 
+const acpConfigOptionValueSchema = union([
+  string(),
+  boolean(),
+], 'ACP config option values must be strings or booleans.')
+
 const acpModelSchema = object({
   ...modelEntries,
   args: optional(array(string())),
   command: pipe(string(), nonEmpty('ACP model command must be a non-empty string.')),
+  config_options: optional(record(
+    pipe(string(), nonEmpty('ACP config option keys must be non-empty strings.')),
+    acpConfigOptionValueSchema,
+  )),
   cwd: optional(pipe(string(), nonEmpty('ACP model cwd must be a non-empty string.'))),
   driver: literal('acp'),
   env: optional(record(string(), string())),
+  model: optional(pipe(string(), nonEmpty('ACP model must be a non-empty string.'))),
 })
 
 const modelSchema = pipe(
   variant('driver', [acpModelSchema, providerModelSchema]),
-  transform(({ context_window: contextWindow, default_params: defaultParams, ...model }): ModelConfig => ({
-    ...model,
-    ...(contextWindow === undefined
-      ? {}
-      : { contextWindow }),
-    ...(defaultParams === undefined
-      ? {}
-      : { defaultParams }),
-  })),
+  transform((rawModel): ModelConfig => {
+    const { context_window: contextWindow, default_params: defaultParams, ...rest } = rawModel
+    const shared = {
+      ...(contextWindow === undefined
+        ? {}
+        : { contextWindow }),
+      ...(defaultParams === undefined
+        ? {}
+        : { defaultParams }),
+    }
+
+    if (rest.driver === 'acp') {
+      const { config_options: configOptions, ...acpModel } = rest
+      return {
+        ...acpModel,
+        ...shared,
+        ...(configOptions === undefined
+          ? {}
+          : { configOptions }),
+      }
+    }
+
+    return {
+      ...rest,
+      ...shared,
+    }
+  }),
 )
 const providerSchema = pipe(
   object({
@@ -160,9 +188,11 @@ const setupConfigSchema = pipe(
 interface StringifiableAcpModelConfig extends StringifiableSetupModelDefinition {
   args?: string[]
   command: string
+  config_options?: Record<string, AcpConfigOptionValue>
   cwd?: string
   driver: 'acp'
   env?: Record<string, string>
+  model?: string
 }
 
 interface StringifiableProviderDefinition {
@@ -230,9 +260,15 @@ function toTomlAcpModel(model: AcpModelConfig): StringifiableAcpModelConfig {
     ...toTomlModel(model),
     args: model.args,
     command: model.command,
+    ...(model.configOptions === undefined
+      ? {}
+      : { config_options: model.configOptions }),
     cwd: model.cwd,
     driver: 'acp',
     env: model.env,
+    ...(model.model === undefined
+      ? {}
+      : { model: model.model }),
   }
 }
 

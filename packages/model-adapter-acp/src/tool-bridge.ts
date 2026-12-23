@@ -28,6 +28,8 @@ interface DeferredToolResult {
 
 type JSONSchema = Exclude<Parameters<typeof fromJSONSchema>[0], boolean>
 
+export const requestToolsServerName = 'openai-request-tools'
+
 export class ToolBridge {
   readonly id = crypto.randomUUID()
   readonly token = crypto.randomUUID()
@@ -82,7 +84,7 @@ export class ToolBridge {
       headers: [
         { name: 'authorization', value: `Bearer ${this.token}` },
       ],
-      name: 'openai-request-tools',
+      name: requestToolsServerName,
       type: 'http',
       url: new URL(`/_alint/mcp/${this.id}`, origin).href,
     }

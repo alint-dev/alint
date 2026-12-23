@@ -64,6 +64,7 @@ const config: SetupConfig = {
 
 function createPromptPort(overrides: Partial<ProviderEditorPromptPort> = {}): ProviderEditorPromptPort {
   return {
+    acpManualModel: vi.fn(async () => submitted('')),
     confirm: vi.fn(async () => submitted<'yes'>('yes')),
     defaultAction: vi.fn(async () => submitted<'no'>('no')),
     defaultModel: vi.fn(async () => cancelled),
@@ -72,6 +73,7 @@ function createPromptPort(overrides: Partial<ProviderEditorPromptPort> = {}): Pr
     manualModels: vi.fn(async () => submitted(['manual'])),
     models: vi.fn(async (_options, initialValues) => submitted([...initialValues])),
     probe: vi.fn(async () => ['existing', 'new']),
+    probeAcp: vi.fn(async () => ({ configOptions: [], models: [] })),
     providerId: vi.fn(async initialValue => submitted(initialValue)),
     retainedHeaders: vi.fn(async (_names, initialValues) => submitted(initialValues)),
     ...overrides,
@@ -118,6 +120,126 @@ describe('runProviderEditor', () => {
     expect(promptPort.manualModels).not.toHaveBeenCalled()
     expect(promptPort.models).not.toHaveBeenCalled()
     expect(promptPort.probe).not.toHaveBeenCalled()
+    expect(promptPort.probeAcp).toHaveBeenCalledWith({
+      args: ['--experimental-acp'],
+      command: 'example-agent',
+      cwd: '/workspace',
+      env: undefined,
+    })
+  })
+
+  it('probes ACP sub-models and persists selected target models in the ACP provider', async () => {
+    const summaries: string[] = []
+    const promptPort = createPromptPort({
+      confirm: vi.fn(async (summary: string) => {
+        summaries.push(summary)
+        return submitted<'yes'>('yes')
+      }),
+      defaultAction: vi.fn(async () => submitted<'yes'>('yes')),
+      models: vi.fn(async () => submitted(['gemini-2.5-pro', 'gemini-2.5-flash'])),
+      probeAcp: vi.fn(async () => ({
+        configOptions: [],
+        currentModelId: 'gemini-2.5-pro',
+        models: [
+          { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' },
+          { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
+        ],
+      })),
+    })
+
+    const result = await runProviderEditor({
+      config: { providers: [], version: 1 },
+      io,
+      mode: 'create',
+      source: {
+        args: ['--acp'],
+        command: 'gemini',
+        defaultProviderId: 'gemini-cli',
+        kind: 'acp',
+        label: 'Gemini CLI (ACP)',
+        model: { id: 'gemini-cli', name: 'Gemini CLI' },
+        value: 'geminiCliAcp',
+      },
+    }, promptPort)
+
+    expect(promptPort.models).toHaveBeenCalledWith([
+      { hint: undefined, label: 'Gemini CLI (agent default)', value: '__alint_acp_default__' },
+      { hint: 'current', label: 'Gemini 2.5 Pro (gemini-2.5-pro)', value: 'gemini-2.5-pro' },
+      { hint: undefined, label: 'Gemini 2.5 Flash (gemini-2.5-flash)', value: 'gemini-2.5-flash' },
+    ], ['gemini-2.5-pro'])
+    expect(result).toEqual({
+      defaultAliasTarget: { modelId: 'gemini-2.5-pro', providerId: 'gemini-cli' },
+      provider: {
+        id: 'gemini-cli',
+        models: [
+          {
+            args: ['--acp'],
+            capabilities: ['tool-call'],
+            command: 'gemini',
+            driver: 'acp',
+            id: 'gemini-2.5-pro',
+            model: 'gemini-2.5-pro',
+            name: 'Gemini 2.5 Pro',
+          },
+          {
+            args: ['--acp'],
+            capabilities: ['tool-call'],
+            command: 'gemini',
+            driver: 'acp',
+            id: 'gemini-2.5-flash',
+            model: 'gemini-2.5-flash',
+            name: 'Gemini 2.5 Flash',
+          },
+        ],
+      },
+      status: 'confirmed',
+    })
+    expect(summaries[0]).toContain('Models: gemini-2.5-pro -> gemini-2.5-pro, gemini-2.5-flash -> gemini-2.5-flash')
+  })
+
+  it('allows entering a manual ACP model id when probing returns no models and supports going Back', async () => {
+    const acpManualModel = vi.fn<ProviderEditorPromptPort['acpManualModel']>()
+      .mockResolvedValueOnce(back)
+      .mockResolvedValueOnce(submitted('claude-sonnet-4-5'))
+    const promptPort = createPromptPort({
+      acpManualModel,
+      probeAcp: vi.fn(async () => ({ configOptions: [], models: [] })),
+    })
+
+    const result = await runProviderEditor({
+      config: { providers: [], version: 1 },
+      io,
+      mode: 'create',
+      source: {
+        args: ['-y', '@agentclientprotocol/claude-agent-acp'],
+        command: 'npx',
+        defaultProviderId: 'claude-code',
+        kind: 'acp',
+        label: 'Claude Code (ACP)',
+        model: { id: 'claude-code', name: 'Claude Code' },
+        value: 'claudeCodeAcp',
+      },
+    }, promptPort)
+
+    expect(promptPort.probeAcp).toHaveBeenCalledOnce()
+    expect(promptPort.providerId).toHaveBeenCalledTimes(2)
+    expect(result).toEqual({
+      provider: {
+        id: 'claude-code',
+        models: [
+          {
+            args: ['-y', '@agentclientprotocol/claude-agent-acp'],
+            capabilities: ['tool-call'],
+            command: 'npx',
+            driver: 'acp',
+            id: 'claude-sonnet-4-5',
+            model: 'claude-sonnet-4-5',
+            name: 'claude-sonnet-4-5',
+          },
+        ],
+      },
+      status: 'confirmed',
+    })
   })
 
   it('updates a provider without exposing secret values in prompts or the summary', async () => {

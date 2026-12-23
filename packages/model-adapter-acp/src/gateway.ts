@@ -11,16 +11,19 @@ import type {
   Usage,
 } from '@agentclientprotocol/sdk/unstable'
 
+import type { AcpConfigOptionValue } from './session-config'
 import type { OpenAIFunctionTool, PendingToolCall } from './tool-bridge'
 
 import process from 'node:process'
 
 import { client, methods, PROTOCOL_VERSION } from '@agentclientprotocol/sdk/unstable'
+import { errorMessageFrom } from '@moeru/std/error'
 import { defineEventHandler, getRouterParam, H3 } from 'h3'
 import { serve } from 'h3/node'
 import { array, boolean, literal, looseObject, number, object, optional, record, safeParse, string, union, unknown } from 'valibot'
 
-import { ToolBridge } from './tool-bridge'
+import { configureSession, SessionConfigurationError } from './session-config'
+import { requestToolsServerName, ToolBridge } from './tool-bridge'
 
 export interface CompatibilityDiagnostic {
   field: string
@@ -33,7 +36,9 @@ export type GatewayApp = H3 & {
 }
 
 export interface GatewayModel {
+  configOptions?: Record<string, AcpConfigOptionValue>
   id: string
+  model?: string
   name: string
   openConnection: () => GatewayModelConnection | Promise<GatewayModelConnection>
 }
@@ -97,6 +102,14 @@ const openAIFunctionToolSchema = object({
     strict: optional(boolean()),
   }),
   type: literal('function'),
+})
+
+const requestScopedMcpToolCallSchema = object({
+  name: optional(literal('call_mcp_tool')),
+  rawInput: object({
+    ServerName: literal(requestToolsServerName),
+    ToolName: string(),
+  }),
 })
 
 const chatCompletionRequestSchema = looseObject({
@@ -217,12 +230,15 @@ class CompletionTurn {
   #options: CompletionTurnOptions
   #outputs = new PromiseQueue<CompletionOutput>()
   #pendingCalls = new Map<string, PendingToolCall>()
+  #sessionReady = Promise.withResolvers<void>()
   #timer: ReturnType<typeof setTimeout> | undefined
 
   #toolCallCount = 0
 
   constructor(options: CompletionTurnOptions) {
     this.#options = options
+    // Buffered requests observe errors through `#outputs`, not `#sessionReady`.
+    void this.#sessionReady.promise.catch(() => {})
 
     if (options.tools.length > 0) {
       this.#bridge = new ToolBridge(options.tools, (call) => {
@@ -253,6 +269,7 @@ class CompletionTurn {
     }
 
     this.#cancelled = reason
+    this.#sessionReady.reject(reason)
     this.#outputs.fail(reason)
     void this.#cancelSession?.().catch(() => {})
     await this.#bridge?.close(reason)
@@ -293,7 +310,40 @@ class CompletionTurn {
   }
 
   start(): void {
-    void this.#run().catch(error => this.#outputs.fail(error))
+    void this.#run().catch((error) => {
+      this.#sessionReady.reject(error)
+      this.#outputs.fail(error)
+    })
+  }
+
+  async waitForSessionReady(signal?: AbortSignal): Promise<void> {
+    if (!signal) {
+      await this.#sessionReady.promise
+      return
+    }
+
+    const aborted = Promise.withResolvers<never>()
+    const onAbort = () => aborted.reject(signal.reason)
+    if (signal.aborted) {
+      onAbort()
+    }
+    else {
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+
+    try {
+      await Promise.race([this.#sessionReady.promise, aborted.promise])
+    }
+    catch (error) {
+      if (signal.aborted) {
+        await this.cancel(new Error('The OpenAI request was aborted.'))
+      }
+
+      throw error
+    }
+    finally {
+      signal.removeEventListener('abort', onAbort)
+    }
   }
 
   #assertActive(): void {
@@ -377,13 +427,22 @@ class CompletionTurn {
       const connection = await model.openConnection()
       this.#connection = connection
       this.#assertActive()
-      const acpClient = authorizeRequestTools(client({ name: 'alint-model-adapter-acp' }))
+      const allowedToolNames = new Set(this.#options.tools.map(tool => tool.function.name))
+      const acpClient = authorizeRequestTools(client({ name: 'alint-model-adapter-acp' }), allowedToolNames)
 
       await this.#bridge?.start()
       this.#assertActive()
       await connectWith(acpClient, connection, async (context) => {
         await context.request(methods.agent.initialize, {
-          clientCapabilities: {},
+          clientCapabilities: Object.values(model.configOptions ?? {}).some(value => typeof value === 'boolean')
+            ? {
+                session: {
+                  configOptions: {
+                    boolean: {},
+                  },
+                },
+              }
+            : {},
           clientInfo: { name: 'alint-model-adapter-acp', version: '0.3.2' },
           protocolVersion: PROTOCOL_VERSION,
         })
@@ -402,6 +461,12 @@ class CompletionTurn {
             sessionId: session.sessionId,
           })
           this.#assertActive()
+          await configureSession(context, session, {
+            configOptions: model.configOptions,
+            model: model.model,
+          })
+          this.#assertActive()
+          this.#sessionReady.resolve()
           for (let attempt = 0; attempt < 2; attempt += 1) {
             const callCountBeforePrompt = this.#toolCallCount
             this.#deferredText = requiresTool(request.toolChoice)
@@ -571,6 +636,13 @@ export function createGateway(options: GatewayOptions): GatewayApp {
     }
 
     if (request.stream) {
+      try {
+        await turn.waitForSessionReady(event.req.signal)
+      }
+      catch (error) {
+        return gatewayErrorResponse(event, error)
+      }
+
       return streamCompletion(turn, model.id, options.onCompatibilityDiagnostic)
     }
 
@@ -579,9 +651,8 @@ export function createGateway(options: GatewayOptions): GatewayApp {
     try {
       output = await bufferCompletion(turn, event.req.signal)
     }
-    catch {
-      event.res.status = 500
-      return openAIError('The ACP agent could not complete the request.', 'server_error')
+    catch (error) {
+      return gatewayErrorResponse(event, error)
     }
 
     if (output.type === 'tool-call') {
@@ -690,12 +761,14 @@ export async function startGateway(options: GatewayOptions): Promise<GatewayServ
  * Downstream:
  * - ACP permission response
  */
-function authorizeRequestTools(client: ClientApp): ClientApp {
+function authorizeRequestTools(client: ClientApp, allowedToolNames: ReadonlySet<string>): ClientApp {
   return client.onRequest(methods.client.session.requestPermission, ({ params }) => {
-    const meta = params._meta
     const allowOnce = params.options.find(option => option.kind === 'allow_once')
+    const parsedToolCall = safeParse(requestScopedMcpToolCallSchema, params.toolCall)
+    const isAllowedRequestTool = (isRecord(params._meta) && params._meta.is_mcp_tool_approval === true)
+      || (parsedToolCall.success && allowedToolNames.has(parsedToolCall.output.rawInput.ToolName))
 
-    if (isRecord(meta) && meta.is_mcp_tool_approval === true && allowOnce) {
+    if (allowOnce && isAllowedRequestTool) {
       return {
         outcome: {
           optionId: allowOnce.optionId,
@@ -835,6 +908,22 @@ function finishReason(stopReason: StopReason): 'content_filter' | 'length' | 'st
     case 'refusal':
       return 'content_filter'
   }
+}
+
+function gatewayErrorResponse(
+  event: { res: { status?: number } },
+  error: unknown,
+) {
+  if (error instanceof SessionConfigurationError) {
+    event.res.status = 400
+    return openAIError(error.message, 'invalid_request_error')
+  }
+
+  event.res.status = 500
+  return openAIError(
+    errorMessageFrom(error) ?? 'The ACP agent could not complete the request.',
+    'server_error',
+  )
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

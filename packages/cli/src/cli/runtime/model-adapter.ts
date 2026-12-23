@@ -72,12 +72,14 @@ function createAcpAdapter(io: CliIo): AcpAdapter {
         models: provider.models.map(model => createCommandModel({
           args: model.args,
           command: model.command,
+          configOptions: model.configOptions,
           cwd: resolve(io.cwd, model.cwd ?? '.'),
           env: {
             ...(io.env ?? process.env),
             ...model.env,
           },
           id: model.id,
+          model: model.model,
           name: model.name ?? model.id,
           onStderr: createStderrWriter(io, model.id),
         })),
@@ -109,11 +111,19 @@ function createAcpProviderCacheKey(provider: AcpProviderConfig, cwd: string) {
     models: provider.models.map(model => ({
       args: model.args ?? [],
       command: model.command,
+      ...(model.configOptions && Object.keys(model.configOptions).length > 0
+        ? {
+            configOptions: { ...model.configOptions },
+          }
+        : {}),
       cwd: resolve(cwd, model.cwd ?? '.'),
       env: model.env && Object.keys(model.env).length > 0
         ? { ...model.env }
         : undefined,
       id: model.id,
+      ...(model.model === undefined
+        ? {}
+        : { model: model.model }),
     })),
   }
 }

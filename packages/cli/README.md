@@ -373,9 +373,14 @@ capabilities = [ "tool-call" ]
 command = "codex-acp"
 args = []
 cwd = "."
+# Optional: select a specific ACP model and session config options
+model = "gpt-5-codex"
+
+[providers.models.config_options]
+reasoning_effort = "high"
 ```
 
-Then run `alint --model acp/codex src`. The checked-in `alint.config.ts` remains lint policy; process commands come only from global setup or `.alint/config.toml`. The command inherits the environment that launched `alint`; optional model `env` entries are literal overrides and should not contain committed credentials. Each concurrent request starts one ACP process, and request tools require MCP-over-HTTP support from the agent.
+Then run `alint --model acp/codex src`. Use `alint config models probe --command <cmd> --arg <arg>` or `alint config providers probe --provider <id>` to inspect the models and `configOptions` advertised by an ACP agent. The checked-in `alint.config.ts` remains lint policy; process commands come only from global setup or `.alint/config.toml`. The command inherits the environment that launched `alint`; optional model `env` entries are literal overrides and should not contain committed credentials. Each concurrent request starts one ACP process, and request tools require MCP-over-HTTP support from the agent.
 
 `alint` structured output forces a tool call (`tool_choice`). Some models, such as DeepSeek V4, reject that combination while thinking/reasoning is enabled. For those models, set `thinking = { type = "disabled" }` as above so structured output can run.
 

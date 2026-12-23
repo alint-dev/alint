@@ -2,6 +2,7 @@ import type * as ClackPrompts from '@clack/prompts'
 
 import type { ProviderEditorPromptPort, ProviderEditorPromptResult } from './types'
 
+import { probeCommand } from '@alint-js/model-adapter-acp'
 import { errorMessageFrom } from '@moeru/std/error'
 
 import { parseHeaderList, probeModels } from '../../provider-registry'
@@ -39,6 +40,15 @@ const backValue = '__alint_back__'
  */
 export function createProviderEditorPrompts(prompts: typeof ClackPrompts): ProviderEditorPromptPort {
   return {
+    async acpManualModel(initialValue) {
+      const result = await prompts.text({
+        initialValue,
+        message: 'ACP model id (leave empty for agent default; type .. to go back)',
+        placeholder: 'e.g. gemini-2.5-pro',
+      })
+
+      return textResult(prompts, result)
+    },
     async confirm(summary) {
       const result = await prompts.select<'no' | 'yes' | typeof backValue>({
         message: summary,
@@ -147,6 +157,22 @@ export function createProviderEditorPrompts(prompts: typeof ClackPrompts): Provi
       catch (error) {
         spinner.stop(formatProbeModelsFailure(endpoint, error))
         return []
+      }
+    },
+    async probeAcp(request) {
+      const spinner = prompts.spinner()
+      spinner.start('Probing ACP models')
+
+      try {
+        const capabilities = await probeCommand(request)
+        spinner.stop(capabilities.models.length > 0
+          ? `Found ${capabilities.models.length} ACP models`
+          : 'No ACP models discovered')
+        return capabilities
+      }
+      catch (error) {
+        spinner.stop(`Could not probe ACP models: ${errorMessageFrom(error) ?? 'Unknown error.'}`)
+        return { configOptions: [], models: [] }
       }
     },
     async providerId(initialValue, editable) {

@@ -379,6 +379,87 @@ id = "model"
 `)).toThrow('Invalid provider "remote": endpoint is required for models without a driver.')
   })
 
+  it('parses and stringifies ACP model and config_options fields', () => {
+    const config = parseSetupConfigToml(`
+version = 1
+
+[[providers]]
+id = "agy"
+
+[[providers.models]]
+id = "gemini-pro-high"
+name = "Antigravity Pro"
+driver = "acp"
+command = "agy"
+args = ["acp"]
+model = "gemini-2.5-pro"
+
+[providers.models.config_options]
+thought_level = "high"
+fast_mode = false
+`)
+
+    expect(config).toEqual({
+      providers: [
+        {
+          id: 'agy',
+          models: [
+            {
+              args: ['acp'],
+              command: 'agy',
+              configOptions: {
+                fast_mode: false,
+                thought_level: 'high',
+              },
+              driver: 'acp',
+              id: 'gemini-pro-high',
+              model: 'gemini-2.5-pro',
+              name: 'Antigravity Pro',
+            },
+          ],
+        },
+      ],
+      version: 1,
+    })
+
+    const toml = stringifySetupConfigToml(config)
+    expect(toml).toContain('model = "gemini-2.5-pro"')
+    expect(toml).toContain('[providers.models.config_options]')
+    expect(toml).toContain('thought_level = "high"')
+    expect(toml).toContain('fast_mode = false')
+    expect(parseSetupConfigToml(toml)).toEqual(config)
+  })
+
+  it('rejects empty ACP model and invalid config_options values', () => {
+    expect(() => parseSetupConfigToml(`
+version = 1
+
+[[providers]]
+id = "agy"
+
+[[providers.models]]
+id = "bad"
+driver = "acp"
+command = "agy"
+model = ""
+`)).toThrow('ACP model must be a non-empty string.')
+
+    expect(() => parseSetupConfigToml(`
+version = 1
+
+[[providers]]
+id = "agy"
+
+[[providers.models]]
+id = "bad"
+driver = "acp"
+command = "agy"
+
+[providers.models.config_options]
+retries = 3
+`)).toThrow('ACP config option values must be strings or booleans.')
+  })
+
   it('requires a command for ACP-driven models', () => {
     expect(() => parseSetupConfigToml(`
 version = 1

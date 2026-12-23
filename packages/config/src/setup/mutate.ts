@@ -110,7 +110,20 @@ export function unsetProviderHeader(
 
 function cloneModel(model: ModelConfig): ModelConfig {
   return {
-    ...model,
+    ...(isAcpModel(model)
+      ? {
+          ...model,
+          args: model.args === undefined
+            ? undefined
+            : [...model.args],
+          configOptions: model.configOptions === undefined
+            ? undefined
+            : { ...model.configOptions },
+          env: model.env === undefined
+            ? undefined
+            : { ...model.env },
+        }
+      : model),
     aliases: model.aliases === undefined
       ? undefined
       : [...model.aliases],

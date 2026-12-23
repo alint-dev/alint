@@ -125,4 +125,97 @@ describe('runtime model adapter', () => {
       ])
     }
   })
+
+  it('changes ACP cacheKey when sub-model or configOptions change while staying invariant to configOptions key order', async () => {
+    const baseIo = {
+      cwd: process.cwd(),
+      env: process.env,
+      stderr: {
+        write: () => {},
+      },
+      stdout: {
+        write: () => {},
+      },
+    }
+    const buildConfig = (model: string | undefined, configOptions?: Record<string, boolean | string>) => ({
+      providers: [
+        {
+          id: 'agy',
+          models: [
+            {
+              args: ['acp'],
+              command: 'agy',
+              ...(configOptions === undefined
+                ? {}
+                : { configOptions }),
+              driver: 'acp' as const,
+              id: 'reviewer',
+              ...(model === undefined
+                ? {}
+                : { model }),
+            },
+          ],
+        },
+      ],
+      version: 1 as const,
+    })
+
+    const [defaultRuntime, proLowRuntime, proHighRuntime, reorderedRuntime] = await Promise.all([
+      startModelAdapters(buildConfig(undefined, {}), baseIo),
+      startModelAdapters(buildConfig('gemini-2.5-pro', { fast_mode: false, thought_level: 'low' }), baseIo),
+      startModelAdapters(buildConfig('gemini-2.5-pro', { fast_mode: false, thought_level: 'high' }), baseIo),
+      startModelAdapters(buildConfig('gemini-2.5-pro', Object.fromEntries([
+        ['thought_level', 'high'],
+        ['fast_mode', false],
+      ])), baseIo),
+    ])
+
+    try {
+      expect(defaultRuntime.setupConfig.providers[0]?.cacheKey).toEqual({
+        driver: 'acp',
+        id: 'agy',
+        models: [
+          {
+            args: ['acp'],
+            command: 'agy',
+            cwd: resolve(process.cwd(), '.'),
+            env: undefined,
+            id: 'reviewer',
+          },
+        ],
+      })
+      expect(proLowRuntime.setupConfig.providers[0]?.cacheKey).not.toEqual(
+        defaultRuntime.setupConfig.providers[0]?.cacheKey,
+      )
+      expect(proLowRuntime.setupConfig.providers[0]?.cacheKey).not.toEqual(
+        proHighRuntime.setupConfig.providers[0]?.cacheKey,
+      )
+      expect(proHighRuntime.setupConfig.providers[0]?.cacheKey).toEqual(
+        reorderedRuntime.setupConfig.providers[0]?.cacheKey,
+      )
+      expect(proHighRuntime.setupConfig.providers[0]?.cacheKey).toEqual({
+        driver: 'acp',
+        id: 'agy',
+        models: [
+          {
+            args: ['acp'],
+            command: 'agy',
+            configOptions: { fast_mode: false, thought_level: 'high' },
+            cwd: resolve(process.cwd(), '.'),
+            env: undefined,
+            id: 'reviewer',
+            model: 'gemini-2.5-pro',
+          },
+        ],
+      })
+    }
+    finally {
+      await Promise.all([
+        defaultRuntime.shutdown(),
+        proLowRuntime.shutdown(),
+        proHighRuntime.shutdown(),
+        reorderedRuntime.shutdown(),
+      ])
+    }
+  })
 })

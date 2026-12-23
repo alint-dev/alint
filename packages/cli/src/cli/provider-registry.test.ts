@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 
 import { describe, expect, it } from 'vitest'
 
-import { formatAmbiguousModels, formatModelBenchmarkList, formatModelBenchmarkProgressList, probeModels, resolveProviderBenchmarkConcurrency } from './provider-registry'
+import { formatAmbiguousModels, formatModelBenchmarkList, formatModelBenchmarkProgressList, formatModelShow, probeModels, resolveProviderBenchmarkConcurrency } from './provider-registry'
 
 const invalidResponseMessage = 'Expected OpenAI-compatible models response with data array.'
 
@@ -350,5 +350,39 @@ describe('resolveProviderBenchmarkConcurrency', () => {
     { message: 'Unknown provider', value: 'missing=2' },
   ])('rejects invalid override $value', ({ message, value }) => {
     expect(() => resolveProviderBenchmarkConcurrency(config, [value])).toThrow(message)
+  })
+})
+
+describe('formatModelShow', () => {
+  it('renders ACP driver, command, model, and configOptions without printing an undefined endpoint', () => {
+    const output = formatModelShow({
+      model: {
+        args: ['acp'],
+        capabilities: ['tool-call'],
+        command: 'agy',
+        configOptions: { thought_level: 'high' },
+        driver: 'acp',
+        id: 'pro-high',
+        model: 'gemini-2.5-pro',
+        name: 'Antigravity Pro',
+      },
+      provider: {
+        id: 'agy',
+        models: [],
+      },
+    })
+
+    expect(output).toBe([
+      'id: pro-high',
+      'name: Antigravity Pro',
+      'provider: agy',
+      'driver: acp',
+      'command: agy',
+      'args: acp',
+      'model: gemini-2.5-pro',
+      'configOptions: {"thought_level":"high"}',
+      'capabilities: tool-call',
+      '',
+    ].join('\n'))
   })
 })

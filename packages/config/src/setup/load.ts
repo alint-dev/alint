@@ -108,6 +108,9 @@ function cloneModel(model: ModelConfig): ModelConfig {
         args: model.args
           ? [...model.args]
           : undefined,
+        configOptions: model.configOptions
+          ? { ...model.configOptions }
+          : undefined,
         env: model.env
           ? { ...model.env }
           : undefined,
