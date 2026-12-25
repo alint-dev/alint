@@ -4,12 +4,16 @@ import type {
   SetupModelDefinition,
 } from '@alint-js/core'
 
+export type AcpConfigOptionValue = boolean | string
+
 export interface AcpModelConfig extends SetupModelDefinition {
   args?: string[]
   command: string
+  configOptions?: Record<string, AcpConfigOptionValue>
   cwd?: string
   driver: 'acp'
   env?: Record<string, string>
+  model?: string
 }
 
 export type ModelConfig = AcpModelConfig | SetupModelDefinition
@@ -34,6 +38,15 @@ export function isAcpModel(model: ModelConfig): model is AcpModelConfig {
 }
 
 export function modelFromAcpModel(model: AcpModelConfig): SetupModelDefinition {
-  const { args: _, command: _command, cwd: _cwd, driver: _driver, env: _env, ...definition } = model
+  const {
+    args: _,
+    command: _command,
+    configOptions: _configOptions,
+    cwd: _cwd,
+    driver: _driver,
+    env: _env,
+    model: _model,
+    ...definition
+  } = model
   return definition
 }

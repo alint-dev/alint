@@ -1,6 +1,7 @@
-import type { ProviderDefinition, SetupConfig, SetupModelDefinition } from '@alint-js/config'
+import type { ModelConfig, ProviderDefinition, SetupConfig } from '@alint-js/config'
 import type { ModelBenchmarkProgress, ModelBenchmarkResult } from '@alint-js/core'
 
+import { isAcpModel } from '@alint-js/config'
 import { getBorderCharacters, table } from 'table'
 import { createColors } from 'tinyrainbow'
 
@@ -21,7 +22,7 @@ export interface AcpProviderSetupSource {
 }
 
 export interface FlattenedModel {
-  model: SetupModelDefinition
+  model: ModelConfig
   provider: ProviderDefinition
 }
 
@@ -432,8 +433,32 @@ export function formatModelShow(candidate: FlattenedModel): string {
     `id: ${model.id}`,
     `name: ${model.name ?? model.id}`,
     `provider: ${provider.id}`,
-    `endpoint: ${provider.endpoint}`,
   ]
+
+  if (provider.endpoint !== undefined) {
+    lines.push(`endpoint: ${provider.endpoint}`)
+  }
+
+  if (isAcpModel(model)) {
+    lines.push('driver: acp')
+    lines.push(`command: ${model.command}`)
+
+    if (model.args?.length) {
+      lines.push(`args: ${model.args.join(' ')}`)
+    }
+
+    if (model.cwd !== undefined) {
+      lines.push(`cwd: ${model.cwd}`)
+    }
+
+    if (model.model !== undefined) {
+      lines.push(`model: ${model.model}`)
+    }
+
+    if (model.configOptions !== undefined && Object.keys(model.configOptions).length > 0) {
+      lines.push(`configOptions: ${JSON.stringify(model.configOptions)}`)
+    }
+  }
 
   if (model.aliases?.length) {
     lines.push(`aliases: ${model.aliases.join(', ')}`)

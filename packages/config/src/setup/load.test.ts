@@ -395,6 +395,67 @@ describe('setup config loading and merging', () => {
     })
   })
 
+  it('merges ACP model and configOptions across global and project configs without mutating inputs', () => {
+    const globalConfig = {
+      providers: [
+        {
+          id: 'agy',
+          models: [
+            {
+              args: ['acp'],
+              command: 'agy',
+              configOptions: { fast_mode: false, thought_level: 'low' },
+              driver: 'acp' as const,
+              id: 'pro',
+              model: 'gemini-2.5-flash',
+            },
+          ],
+        },
+      ],
+      version: 1 as const,
+    }
+    const projectConfig = {
+      providers: [
+        {
+          id: 'agy',
+          models: [
+            {
+              args: ['acp'],
+              command: 'agy',
+              configOptions: { thought_level: 'high' },
+              driver: 'acp' as const,
+              id: 'pro',
+              model: 'gemini-2.5-pro',
+            },
+          ],
+        },
+      ],
+      version: 1 as const,
+    }
+
+    const merged = mergeSetupConfigs(globalConfig, projectConfig)
+    expect(merged.providers[0]?.models[0]).toEqual({
+      args: ['acp'],
+      command: 'agy',
+      configOptions: { fast_mode: false, thought_level: 'high' },
+      driver: 'acp',
+      id: 'pro',
+      model: 'gemini-2.5-pro',
+    })
+
+    const mergedModel = merged.providers[0]?.models[0]
+    if (mergedModel && 'configOptions' in mergedModel && mergedModel.configOptions) {
+      mergedModel.configOptions.thought_level = 'mutated'
+    }
+    expect(globalConfig.providers[0]?.models[0]?.configOptions).toEqual({
+      fast_mode: false,
+      thought_level: 'low',
+    })
+    expect(projectConfig.providers[0]?.models[0]?.configOptions).toEqual({
+      thought_level: 'high',
+    })
+  })
+
   it('writes setup config as TOML', async () => {
     const root = await mkdtemp(join(tmpdir(), 'alint-setup-'))
     const filePath = join(root, 'config.toml')

@@ -2,6 +2,7 @@ import type { Buffer } from 'node:buffer'
 import type { ChildProcess } from 'node:child_process'
 
 import type { GatewayModel } from './gateway'
+import type { AcpConfigOptionValue } from './session-config'
 
 import { Readable, Writable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -12,9 +13,11 @@ import { x } from 'tinyexec'
 export interface CommandModelOptions {
   args?: string[]
   command: string
+  configOptions?: Record<string, AcpConfigOptionValue>
   cwd: string
   env?: NodeJS.ProcessEnv
   id: string
+  model?: string
   name: string
   onStderr?: (text: string) => void
 }
@@ -22,7 +25,15 @@ export interface CommandModelOptions {
 /** Creates a gateway model whose ACP connection is one CLI process per OpenAI request. */
 export function createCommandModel(options: CommandModelOptions): GatewayModel {
   return {
+    ...(options.configOptions === undefined
+      ? {}
+      : {
+          configOptions: { ...options.configOptions },
+        }),
     id: options.id,
+    ...(options.model === undefined
+      ? {}
+      : { model: options.model }),
     name: options.name,
     openConnection: () => openCommandConnection(options),
   }

@@ -35,6 +35,7 @@
   "dependencies": {
     "@agentclientprotocol/sdk": "catalog:",
     "@modelcontextprotocol/sdk": "catalog:",
+    "@moeru/std": "catalog:",
     "h3": "catalog:",
     "tinyexec": "catalog:",
     "valibot": "catalog:",

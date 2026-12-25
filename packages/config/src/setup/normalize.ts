@@ -98,6 +98,9 @@ function cloneAcpModel(model: AcpModelConfig): AcpModelConfig {
     capabilities: model.capabilities
       ? [...model.capabilities]
       : undefined,
+    configOptions: model.configOptions
+      ? { ...model.configOptions }
+      : undefined,
     defaultParams: model.defaultParams
       ? { ...model.defaultParams }
       : undefined,

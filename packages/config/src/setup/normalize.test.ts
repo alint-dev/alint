@@ -132,4 +132,50 @@ describe('normalize setup config', () => {
       },
     ])
   })
+
+  it('forwards cloned ACP model and configOptions to the adapter while stripping them from core models', async () => {
+    const acp = vi.fn().mockResolvedValue({
+      endpoint: 'http://127.0.0.1:5432/v1/',
+      type: 'openai-compatible' as const,
+    })
+    const inputConfigOptions = { thought_level: 'high' }
+    const config = await normalizeSetupConfig({
+      providers: [
+        {
+          id: 'agy',
+          models: [
+            {
+              args: ['acp'],
+              command: 'agy',
+              configOptions: inputConfigOptions,
+              driver: 'acp',
+              id: 'pro-high',
+              model: 'gemini-2.5-pro',
+              name: 'Pro High',
+            },
+          ],
+        },
+      ],
+      version: 1,
+    }, { acp })
+
+    expect(acp).toHaveBeenCalledWith({
+      id: 'agy',
+      models: [
+        {
+          args: ['acp'],
+          command: 'agy',
+          configOptions: { thought_level: 'high' },
+          driver: 'acp',
+          id: 'pro-high',
+          model: 'gemini-2.5-pro',
+          name: 'Pro High',
+        },
+      ],
+    })
+    expect(acp.mock.calls[0]?.[0]?.models[0]?.configOptions).not.toBe(inputConfigOptions)
+    expect(config.providers[0]?.models).toEqual([
+      { id: 'pro-high', name: 'Pro High' },
+    ])
+  })
 })

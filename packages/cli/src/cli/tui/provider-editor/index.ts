@@ -1,7 +1,9 @@
-import type { ProviderDefinition } from '@alint-js/config'
+import type { AcpModelConfig, ProviderDefinition } from '@alint-js/config'
+import type { ProbedAcpCapabilities, ProbedAcpModel } from '@alint-js/model-adapter-acp'
 
 import type {
   DefaultAliasTarget,
+  ModelOption,
   ProviderEditorInput,
   ProviderEditorPromptPort,
   ProviderEditorResult,
@@ -273,25 +275,54 @@ export async function runProviderEditor(
   }
 }
 
+const acpAgentDefaultValue = '__alint_acp_default__'
+
 function createAcpProvider(
   source: Extract<ProviderEditorInput['source'], { kind: 'acp' }>,
   providerId: string,
+  selection: {
+    manualModelId?: string
+    probedModels: readonly ProbedAcpModel[]
+    selectedValues?: readonly string[]
+  },
 ): ProviderDefinition {
+  const baseModel = {
+    ...(source.args === undefined
+      ? {}
+      : {
+          args: [...source.args],
+        }),
+    capabilities: ['tool-call'],
+    command: source.command,
+    driver: 'acp' as const,
+  }
+
+  const values = selection.selectedValues?.length
+    ? selection.selectedValues
+    : selection.manualModelId
+      ? [selection.manualModelId]
+      : [acpAgentDefaultValue]
+
+  const models: AcpModelConfig[] = values.map((value) => {
+    if (value === acpAgentDefaultValue) {
+      return {
+        ...baseModel,
+        ...source.model,
+      }
+    }
+
+    const probed = selection.probedModels.find(item => item.id === value)
+    return {
+      ...baseModel,
+      id: value,
+      model: value,
+      name: probed?.name ?? value,
+    }
+  })
+
   return {
     id: providerId,
-    models: [
-      {
-        ...(source.args === undefined
-          ? {}
-          : {
-              args: [...source.args],
-            }),
-        capabilities: ['tool-call'],
-        command: source.command,
-        driver: 'acp',
-        ...source.model,
-      },
-    ],
+    models,
   }
 }
 
@@ -300,7 +331,13 @@ function createAcpSummary(
   provider: ProviderDefinition,
   defaultAliasTarget: DefaultAliasTarget | undefined,
 ): string {
-  const model = provider.models[0]!
+  const firstModel = provider.models[0]!
+  const modelLabels = provider.models.map((model) => {
+    const targetModel = 'model' in model && model.model !== undefined
+      ? ` -> ${model.model}`
+      : ''
+    return `${model.id}${targetModel}`
+  })
 
   return [
     `${input.mode === 'create'
@@ -308,13 +345,15 @@ function createAcpSummary(
       : 'Update'} provider?`,
     `Provider: ${escapeLineValue(provider.id)}`,
     'Driver: ACP',
-    `Command: ${escapeLineValue('command' in model
-      ? model.command
+    `Command: ${escapeLineValue('command' in firstModel
+      ? firstModel.command
       : '-')}`,
-    `Arguments: ${'args' in model
-      ? formatSummaryValues(model.args ?? [])
+    `Arguments: ${'args' in firstModel
+      ? formatSummaryValues(firstModel.args ?? [])
       : '(none)'}`,
-    `Model: ${escapeLineValue(model.id)}`,
+    `${provider.models.length > 1
+      ? 'Models'
+      : 'Model'}: ${formatSummaryValues(modelLabels)}`,
     `Default: ${defaultAliasTarget === undefined
       ? 'unchanged'
       : escapeLineValue(`${defaultAliasTarget.providerId}/${defaultAliasTarget.modelId}`)}`,
@@ -395,8 +434,11 @@ async function runAcpProviderEditor(
   prompts: ProviderEditorPromptPort,
 ): Promise<ProviderEditorResult> {
   let defaultAliasTarget: DefaultAliasTarget | undefined
+  let manualModelId = ''
+  let probedCapabilities: ProbedAcpCapabilities | undefined
   let providerId = input.existingProvider?.id ?? source.defaultProviderId
-  let step: 'confirm' | 'defaultAction' | 'defaultModel' | 'providerId' = 'providerId'
+  let selectedValues: string[] | undefined
+  let step: 'acpModel' | 'confirm' | 'defaultAction' | 'defaultModel' | 'providerId' = 'providerId'
 
   while (true) {
     if (step === 'providerId') {
@@ -409,14 +451,59 @@ async function runAcpProviderEditor(
       }
 
       providerId = result.value.trim()
-      step = 'defaultAction'
+      probedCapabilities ??= await prompts.probeAcp({
+        args: source.args,
+        command: source.command,
+        cwd: input.io.cwd,
+        env: input.io.env,
+      })
+      step = 'acpModel'
       continue
     }
 
-    const provider = createAcpProvider(source, providerId)
+    if (step === 'acpModel') {
+      const probedModels = probedCapabilities?.models ?? []
 
-    if (step === 'defaultAction') {
-      const result = await prompts.defaultAction(source.model.id)
+      if (probedModels.length > 0) {
+        const options: ModelOption[] = [
+          {
+            hint: probedCapabilities?.currentModelId === undefined
+              ? 'default'
+              : undefined,
+            label: `${source.model.name} (agent default)`,
+            value: acpAgentDefaultValue,
+          },
+          ...probedModels.map(probed => ({
+            hint: probed.id === probedCapabilities?.currentModelId
+              ? 'current'
+              : undefined,
+            label: probed.name && probed.name !== probed.id
+              ? `${probed.name} (${probed.id})`
+              : probed.id,
+            value: probed.id,
+          })),
+        ]
+        const initialValues = selectedValues ?? (
+          probedCapabilities?.currentModelId !== undefined
+          && probedModels.some(item => item.id === probedCapabilities?.currentModelId)
+            ? [probedCapabilities.currentModelId]
+            : [acpAgentDefaultValue]
+        )
+        const result = await prompts.models(options, initialValues)
+        if (result.status === 'cancelled') {
+          return { status: 'cancelled' }
+        }
+        if (result.status === 'back') {
+          step = 'providerId'
+          continue
+        }
+
+        selectedValues = result.value
+        step = 'defaultAction'
+        continue
+      }
+
+      const result = await prompts.acpManualModel(manualModelId)
       if (result.status === 'cancelled') {
         return { status: 'cancelled' }
       }
@@ -425,8 +512,30 @@ async function runAcpProviderEditor(
         continue
       }
 
+      manualModelId = result.value.trim()
+      step = 'defaultAction'
+      continue
+    }
+
+    const provider = createAcpProvider(source, providerId, {
+      manualModelId,
+      probedModels: probedCapabilities?.models ?? [],
+      selectedValues,
+    })
+    const firstModelId = provider.models[0]!.id
+
+    if (step === 'defaultAction') {
+      const result = await prompts.defaultAction(firstModelId)
+      if (result.status === 'cancelled') {
+        return { status: 'cancelled' }
+      }
+      if (result.status === 'back') {
+        step = 'acpModel'
+        continue
+      }
+
       defaultAliasTarget = result.value === 'yes'
-        ? { modelId: source.model.id, providerId }
+        ? { modelId: firstModelId, providerId }
         : undefined
       step = result.value === 'selectAnother'
         ? 'defaultModel'
@@ -442,7 +551,7 @@ async function runAcpProviderEditor(
       const candidates = createDefaultModelCandidates(
         provisionalConfig,
         provider.id,
-        [source.model.id],
+        provider.models.map(model => model.id),
       )
       const selectedDefault = await prompts.defaultModel(candidates.map(candidate => ({
         hint: candidate.isCurrentDefault
