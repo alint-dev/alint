@@ -1,6 +1,6 @@
 import type { JsonSchema } from '@valibot/to-json-schema'
 import type { GenerateTextResult } from '@xsai/generate-text'
-import type { Message } from '@xsai/shared-chat'
+import type { Message, ToolExecuteResult } from '@xsai/shared-chat'
 import type { GenericSchema, InferOutput } from 'valibot'
 
 import type { RuleContext } from '../dsl/types'
@@ -83,13 +83,14 @@ export async function generateStructured<Schema extends GenericSchema>(
   const retryDelay = options.retryDelay ?? exponentialRetryDelay
   const toolName = options.toolName ?? defaultToolName
 
-  const tool = rawTool({
+  const parameters = toolParametersFromSchema(options.schema)
+  const tool = rawTool<ToolExecuteResult>({
     description: options.toolDescription ?? getDescription(options.schema),
     // The tool only echoes its input back: the arguments the model sends ARE
     // the structured output; nothing is executed besides capturing them.
-    execute: input => asRecord(input) ?? {},
+    execute: input => input,
     name: toolName,
-    parameters: toolParametersFromSchema(options.schema),
+    parameters,
     strict: true,
   })
 
@@ -143,7 +144,7 @@ export async function generateStructured<Schema extends GenericSchema>(
 
     recordAttemptUsage(options, response)
 
-    const result = parseStructuredResponse(options.schema, toolName, response)
+    const result = parseStructuredResponse(options.schema, parameters, toolName, response)
 
     if (result.ok) {
       return result.value
@@ -179,6 +180,51 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined
+}
+
+// Providers sometimes encode a container as JSON inside the tool arguments.
+// Decode once per declared container and leave all other values to Valibot.
+function decodeContainers(schema: boolean | JsonSchema | undefined, value: unknown): unknown {
+  if (!schema || typeof schema === 'boolean') {
+    return value
+  }
+
+  if (typeof value === 'string' && (schema.type === 'array' || schema.type === 'object')) {
+    const prefix = schema.type === 'array'
+      ? '['
+      : '{'
+    if (!value.trimStart().startsWith(prefix)) {
+      return value
+    }
+
+    try {
+      value = JSON.parse(value)
+    }
+    catch (error) {
+      throw new Error(`Invalid JSON for ${schema.type}: ${errorMessageFrom(error) ?? 'Malformed input'}`, { cause: error })
+    }
+  }
+
+  const { items, properties } = schema
+  if (schema.type === 'array' && Array.isArray(value) && items) {
+    return Array.isArray(items)
+      ? value.map((item, index) => decodeContainers(items[index], item))
+      : value.map(item => decodeContainers(items, item))
+  }
+
+  const record = asRecord(value)
+  if (schema.type === 'object' && record && properties) {
+    // Keep undeclared keys so strict object schemas can reject them.
+    const decoded = { ...record }
+    for (const [key, property] of Object.entries(properties)) {
+      if (Object.hasOwn(record, key)) {
+        decoded[key] = decodeContainers(property, record[key])
+      }
+    }
+    return decoded
+  }
+
+  return value
 }
 
 function exponentialRetryDelay(attempt: number): number {
@@ -303,6 +349,7 @@ function numberFromRecord(record: Record<string, unknown>, key: string): number 
 
 function parseStructuredResponse<Schema extends GenericSchema>(
   schema: Schema,
+  parameters: JsonSchema,
   toolName: string,
   response: GenerateTextResult,
 ):
@@ -365,7 +412,7 @@ function parseStructuredResponse<Schema extends GenericSchema>(
   try {
     return {
       ok: true,
-      value: parse(schema, value),
+      value: parse(schema, decodeContainers(parameters, value)),
     }
   }
   catch (error) {
