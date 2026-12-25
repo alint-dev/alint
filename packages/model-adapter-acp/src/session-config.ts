@@ -9,7 +9,7 @@ import type {
 
 import { methods, RequestError } from '@agentclientprotocol/sdk/unstable'
 import { errorMessageFrom } from '@moeru/std/error'
-import { array, nonEmpty, object, optional, pipe, safeParse, string } from 'valibot'
+import { array, nonEmpty, nullish, object, pipe, safeParse, string } from 'valibot'
 
 export type AcpConfigOptionValue = boolean | string
 
@@ -50,12 +50,12 @@ const jsonRpcMethodNotFound = -32601
 // NOTICE: `@agentclientprotocol/sdk` 2.4.0 removed legacy `models` from `NewSessionResponse`,
 // but `ClientContext.buildSession()` keeps the raw JSON-RPC response intact at runtime.
 const legacyModelsSchema = object({
-  availableModels: optional(array(object({
-    description: optional(string()),
+  availableModels: nullish(array(object({
+    description: nullish(string()),
     modelId: pipe(string(), nonEmpty()),
-    name: optional(string()),
+    name: nullish(string()),
   })), []),
-  currentModelId: optional(pipe(string(), nonEmpty())),
+  currentModelId: nullish(pipe(string(), nonEmpty())),
 })
 
 /**
@@ -223,8 +223,8 @@ function parseLegacyModels(response: NewSessionResponse): undefined | { currentM
   }
 
   return {
-    currentModelId: parsed.output.currentModelId,
-    models: parsed.output.availableModels.map(item => ({
+    currentModelId: parsed.output.currentModelId ?? undefined,
+    models: (parsed.output.availableModels ?? []).map(item => ({
       ...(item.description
         ? { description: item.description }
         : {}),

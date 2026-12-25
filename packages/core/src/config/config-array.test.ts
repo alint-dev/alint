@@ -466,4 +466,26 @@ describe('config array resolution', () => {
       patterns: ['data/**', 'tmp/**', 'secrets/**'],
     })
   })
+
+  it('honors global ignores when combined with ignore.gitignore settings', () => {
+    const config = [
+      {
+        ignore: { gitignore: false },
+        ignores: ['data/**'],
+        name: 'global ignores',
+      },
+      {
+        files: ['**/*.ts'],
+        rules: { 'review/file-review': 'warn' as const },
+      },
+    ]
+
+    const ignoredResult = resolveConfigForFile('/repo/data/secret.ts', config, { cwd: '/repo' })
+    expect(ignoredResult.ignored).toBe(true)
+    expect(ignoredResult.config.rules).toEqual({})
+
+    const activeResult = resolveConfigForFile('/repo/src/main.ts', config, { cwd: '/repo' })
+    expect(activeResult.ignored).toBe(false)
+    expect(activeResult.config.rules).toEqual({ 'review/file-review': 'warn' })
+  })
 })
