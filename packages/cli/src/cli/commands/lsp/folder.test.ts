@@ -413,6 +413,23 @@ describe('folderSession.refreshFile', () => {
       await folder.dispose()
     }
   })
+
+  it('ignores a non-file uri without throwing', async () => {
+    const { folderUri, io } = await createFolder()
+    const runAlint = vi.spyOn(alintCore, 'runAlint').mockResolvedValue(runResultWith([]))
+    const folder = await createFolderSession({ folderUri, io })
+
+    try {
+      const changed = await folder.refreshFile('untitled:Untitled-1')
+
+      expect(changed).toEqual([])
+      expect(runAlint).not.toHaveBeenCalled()
+    }
+    finally {
+      runAlint.mockRestore()
+      await folder.dispose()
+    }
+  })
 })
 
 describe('folderSession.scheduleWorkspacePass', () => {
@@ -807,6 +824,30 @@ describe('folderSession.scheduleFilesPass', () => {
       runAlint.mockRestore()
     }
   })
+
+  it('ignores non-file URIs without throwing', async () => {
+    const { folderUri, io } = await createFolder()
+    const folder = await createFolderSession({ folderUri, io })
+    const runAlint = vi.spyOn(alintCore, 'runAlint').mockResolvedValue(runResultWith([]))
+
+    vi.useFakeTimers()
+
+    try {
+      folder.scheduleFilesPass([
+        'untitled:Untitled-1',
+        'git:///repo/date.ts',
+        'vscode-notebook-cell:/repo/notebook.ipynb#cell1',
+      ])
+      await vi.advanceTimersByTimeAsync(500)
+
+      expect(runAlint).not.toHaveBeenCalled()
+    }
+    finally {
+      vi.useRealTimers()
+      runAlint.mockRestore()
+      await folder.dispose()
+    }
+  })
 })
 
 describe('folderSession.contains', () => {
@@ -819,6 +860,22 @@ describe('folderSession.contains', () => {
       expect(folder.contains(pathToFileURL(join(cwd, 'date.ts')).toString())).toBe(true)
       expect(folder.contains(pathToFileURL(`${cwd}-other/date.ts`).toString())).toBe(false)
       expect(folder.contains(folderUri)).toBe(false)
+    }
+    finally {
+      await folder.dispose()
+    }
+  })
+
+  it('returns false for non-file and malformed URIs without throwing', async () => {
+    const { folderUri, io } = await createFolder()
+    const folder = await createFolderSession({ folderUri, io })
+
+    try {
+      expect(folder.contains('untitled:Untitled-1')).toBe(false)
+      expect(folder.contains('git:///repo/date.ts')).toBe(false)
+      expect(folder.contains('vscode-notebook-cell:/repo/notebook.ipynb#cell1')).toBe(false)
+      expect(folder.contains('file://')).toBe(false)
+      expect(folder.contains('not-a-uri')).toBe(false)
     }
     finally {
       await folder.dispose()
@@ -913,6 +970,48 @@ describe('folderSession.runExplicit', () => {
         join(resolvedCwd, 'date.ts'),
       ])
       expect(runAlint.mock.calls[0]?.[0]?.projectTargets).toBe(false)
+    }
+    finally {
+      runAlint.mockRestore()
+      await folder.dispose()
+    }
+  })
+
+  it('skips the run when every requested input URI lies outside the folder', async () => {
+    // Passing an empty input array to discovery falls back to `.` and would lint the whole folder.
+    const { folderUri, io } = await createFolder()
+    const runAlint = vi.spyOn(alintCore, 'runAlint').mockResolvedValue(runResultWith([]))
+    const folder = await createFolderSession({ folderUri, io })
+
+    try {
+      await folder.runExplicit({
+        inputs: [
+          pathToFileURL('/elsewhere/date.ts').toString(),
+        ],
+      })
+
+      expect(runAlint).not.toHaveBeenCalled()
+    }
+    finally {
+      runAlint.mockRestore()
+      await folder.dispose()
+    }
+  })
+
+  it('skips the run without throwing when requested input URIs are non-file schemes', async () => {
+    const { folderUri, io } = await createFolder()
+    const runAlint = vi.spyOn(alintCore, 'runAlint').mockResolvedValue(runResultWith([]))
+    const folder = await createFolderSession({ folderUri, io })
+
+    try {
+      await folder.runExplicit({
+        inputs: [
+          'untitled:Untitled-1',
+          'vscode-notebook-cell:/repo/notebook.ipynb#cell1',
+        ],
+      })
+
+      expect(runAlint).not.toHaveBeenCalled()
     }
     finally {
       runAlint.mockRestore()

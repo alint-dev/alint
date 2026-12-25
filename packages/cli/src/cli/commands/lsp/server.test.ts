@@ -292,6 +292,222 @@ describe('startLspServer', () => {
     }
   })
 
+  it('runs alint.runFile only in the workspace folder that owns the file', async () => {
+    // A non-owning folder filters the requested URI out; running it with an empty list would fall
+    // back to a full-workspace pass and spend tokens on the wrong folder.
+    const first = await writeWorkspaceFixture()
+    const second = await writeWorkspaceFixture()
+    const firstDateUri = pathToFileURL(join(first.cwd, 'date.ts')).toString()
+    const client = createTestClient({ ...process.env, XDG_CONFIG_HOME: first.configHome })
+    const runAlint = vi.spyOn(alintCore, 'runAlint').mockImplementation(async options => runResultWith([
+      {
+        filePath: join(options?.cwd ?? '', 'date.ts'),
+        message: 'cached',
+        ruleId: 'js/no-duplicated-helper',
+        severity: 'warn',
+      },
+    ]))
+
+    try {
+      void startLspServer(client.io)
+      client.send({
+        id: 1,
+        method: 'initialize',
+        params: initializeParams([
+          pathToFileURL(first.cwd).toString(),
+          pathToFileURL(second.cwd).toString(),
+        ]),
+      })
+      await client.receive()
+      client.send({ method: 'initialized', params: {} })
+
+      // One publish per folder shows that both folders are open.
+      await client.receive()
+      await client.receive()
+
+      const callsBefore = runAlint.mock.calls.length
+
+      client.send({
+        id: 2,
+        method: 'workspace/executeCommand',
+        params: {
+          arguments: [firstDateUri],
+          command: 'alint.runFile',
+        },
+      })
+
+      let message = await client.receive()
+
+      while (message.id !== 2) {
+        message = await client.receive()
+      }
+
+      const explicitCalls = runAlint.mock.calls.slice(callsBefore)
+
+      expect(message.error).toBeUndefined()
+      expect(explicitCalls).toHaveLength(1)
+      expect(explicitCalls[0]?.[0]?.cwd).toBe(await realpath(first.cwd))
+      expect(explicitCalls[0]?.[0]?.files).toEqual([
+        join(await realpath(first.cwd), 'date.ts'),
+      ])
+    }
+    finally {
+      runAlint.mockRestore()
+    }
+  })
+
+  it('handles alint.runFile for a non-file URI without running any folder or throwing', async () => {
+    // Editors send the active document URI, which can be an untitled buffer or virtual document.
+    const { configHome, cwd } = await writeWorkspaceFixture()
+    const client = createTestClient({ ...process.env, XDG_CONFIG_HOME: configHome })
+    const runAlint = vi.spyOn(alintCore, 'runAlint').mockResolvedValue(runResultWith([
+      {
+        filePath: join(cwd, 'date.ts'),
+        message: 'cached',
+        ruleId: 'js/no-duplicated-helper',
+        severity: 'warn',
+      },
+    ]))
+
+    try {
+      void startLspServer(client.io)
+      client.send({
+        id: 1,
+        method: 'initialize',
+        params: initializeParams([
+          pathToFileURL(cwd).toString(),
+        ]),
+      })
+      await client.receive()
+      client.send({ method: 'initialized', params: {} })
+      await client.receive()
+
+      const callsBefore = runAlint.mock.calls.length
+
+      client.send({
+        id: 2,
+        method: 'workspace/executeCommand',
+        params: {
+          arguments: ['untitled:Untitled-1'],
+          command: 'alint.runFile',
+        },
+      })
+
+      let message = await client.receive()
+
+      while (message.id !== 2) {
+        message = await client.receive()
+      }
+
+      expect(message.error).toBeUndefined()
+      expect(runAlint.mock.calls.slice(callsBefore)).toEqual([])
+      expect(client.stdoutText()).not.toContain('ERR_INVALID_URL_SCHEME')
+      expect(client.stdoutText()).not.toContain('The URL must be of scheme file')
+    }
+    finally {
+      runAlint.mockRestore()
+    }
+  })
+
+  it('ignores non-file URIs in didChangeWatchedFiles without interrupting file refreshes', async () => {
+    const { configHome, cwd } = await writeWorkspaceFixture()
+    const dateUri = pathToFileURL(join(cwd, 'date.ts')).toString()
+    const client = createTestClient({ ...process.env, XDG_CONFIG_HOME: configHome })
+    const runAlint = vi.spyOn(alintCore, 'runAlint')
+      .mockResolvedValueOnce(runResultWith([
+        {
+          filePath: join(cwd, 'date.ts'),
+          message: 'stale',
+          ruleId: 'js/no-duplicated-helper',
+          severity: 'warn',
+        },
+      ]))
+      .mockResolvedValue(runResultWith([]))
+
+    try {
+      void startLspServer(client.io)
+      client.send({
+        id: 1,
+        method: 'initialize',
+        params: initializeParams([
+          pathToFileURL(cwd).toString(),
+        ]),
+      })
+      await client.receive()
+      client.send({ method: 'initialized', params: {} })
+      await client.receive()
+
+      client.send({
+        method: 'workspace/didChangeWatchedFiles',
+        params: {
+          changes: [
+            { type: 2, uri: 'untitled:Untitled-1' },
+            { type: 2, uri: 'git:///repo/date.ts' },
+            { type: 2, uri: dateUri },
+          ],
+        },
+      })
+
+      const published = await client.receive()
+
+      expect(published.method).toBe('textDocument/publishDiagnostics')
+      expect(published.params?.uri).toBe(dateUri)
+      expect(published.params?.diagnostics).toEqual([])
+    }
+    finally {
+      runAlint.mockRestore()
+    }
+  })
+
+  it('ignores non-file URIs in didSave without logging an error', async () => {
+    const { configHome, cwd } = await writeWorkspaceFixture()
+    const client = createTestClient({ ...process.env, XDG_CONFIG_HOME: configHome })
+    const runAlint = vi.spyOn(alintCore, 'runAlint').mockResolvedValue(runResultWith([
+      {
+        filePath: join(cwd, 'date.ts'),
+        message: 'cached',
+        ruleId: 'js/no-duplicated-helper',
+        severity: 'warn',
+      },
+    ]))
+
+    try {
+      void startLspServer(client.io)
+      client.send({
+        id: 1,
+        method: 'initialize',
+        params: initializeParams([
+          pathToFileURL(cwd).toString(),
+        ]),
+      })
+      await client.receive()
+      client.send({ method: 'initialized', params: {} })
+      await client.receive()
+
+      const callsBefore = runAlint.mock.calls.length
+
+      client.send({
+        method: 'textDocument/didSave',
+        params: {
+          textDocument: { uri: 'untitled:Untitled-1' },
+        },
+      })
+      client.send({ id: 2, method: 'shutdown' })
+
+      let message = await client.receive()
+
+      while (message.id !== 2) {
+        message = await client.receive()
+      }
+
+      expect(runAlint.mock.calls.slice(callsBefore)).toEqual([])
+      expect(client.stdoutText()).not.toContain('The URL must be of scheme file')
+    }
+    finally {
+      runAlint.mockRestore()
+    }
+  })
+
   it('reports a missing stdin instead of crashing', async () => {
     const client = createTestClient()
 
