@@ -1,320 +1,187 @@
-// NOTICE: Chunked streaming line selection, offset/limit pagination, and truncation notices
-// are adapted from pi-mono's read tool:
+// NOTICE: Bounded streaming reads, offset/limit pagination, and truncation notices
+// follow pi-mono's read tool:
 // https://github.com/badlogic/pi-mono/blob/af101c22c96c41e673428eeed7bb6e101bf0c227/packages/coding-agent/src/core/tools/read.ts#L69-L364
 
 import type { IgnoreOptions } from './ignore'
-import type { TruncationResult } from './truncate'
 
 import { Buffer } from 'node:buffer'
 import { open } from 'node:fs/promises'
-import { relative } from 'node:path'
 
-import {
-  BINARY_SNIFF_BYTES,
-  createIgnoreMatcher,
-  isBinaryBuffer,
-  resolveContainedPath,
-  toPosixPath,
-} from './ignore'
-import {
-  DEFAULT_MAX_BYTES,
-  DEFAULT_MAX_LINES,
-  formatSize,
-  truncateHead,
-} from './truncate'
+import { relative } from 'pathe'
 
-// Files above this size stop streaming as soon as the requested page plus one trailing indicator
-// line are read, avoiding gigabyte-scale disk scans just to report an exact total line count.
+import { BINARY_SNIFF_BYTES, createIgnoreMatcher, isBinaryBuffer, resolveContainedPath } from './ignore'
+import { appendNotices, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, formatSize } from './truncate'
+
 const maxExactLineCountBytes = 2 * 1024 * 1024
 
 export interface ReadFileOptions extends IgnoreOptions {
-  /** Maximum number of lines to return. */
   limit?: number
-  /** Prefix each content line with its 1-based line number (`N | ...`). */
   lineNumbers?: boolean
-  /** Maximum number of output bytes (default: 50KB). */
   maxBytes?: number
-  /** Maximum number of output lines (default: 2000). */
   maxLines?: number
-  /** 1-indexed line number to start reading from. */
   offset?: number
 }
 
-interface StreamedSelection {
-  firstLineBytes: number
-  stoppedEarly: boolean
-  totalFileLines: number
-  truncation: TruncationResult
-}
-
-export async function readFile(
-  cwd: string,
-  inputPath: string | undefined,
-  options: ReadFileOptions = {},
-): Promise<string> {
-  if (!inputPath) {
+export async function readFile(cwd: string, inputPath: string | undefined, options: ReadFileOptions = {}): Promise<string> {
+  if (!inputPath)
     throw new TypeError('Expected file path')
-  }
 
-  const { candidate, realPath } = await resolveContainedPath(cwd, inputPath, { label: 'File' })
-  const displayPath = toPosixPath(relative(cwd, candidate)) || '.'
+  const { candidate, realPath } = await resolveContainedPath(cwd, inputPath, 'File')
+  const displayPath = relative(cwd, candidate) || '.'
   const matcher = createIgnoreMatcher(cwd, options)
 
-  // Check both the requested path and the symlink-resolved target so an internal symlink
-  // cannot bypass `.gitignore` or project ignore rules.
-  if (await matcher.isIgnoredFile(candidate) || (realPath !== candidate && await matcher.isIgnoredFile(realPath))) {
+  if (await matcher.isIgnoredFile(candidate) || (realPath !== candidate && await matcher.isIgnoredFile(realPath)))
     throw new Error(`Path "${displayPath}" is ignored and cannot be read.`)
-  }
 
   const maxLines = Math.max(1, Math.floor(options.maxLines ?? DEFAULT_MAX_LINES))
   const maxBytes = Math.max(1, Math.floor(options.maxBytes ?? DEFAULT_MAX_BYTES))
-  const offset = options.offset !== undefined
-    ? Math.floor(options.offset)
-    : undefined
-  const limit = options.limit !== undefined
+  const startLine = options.offset && options.offset > 0
+    ? Math.floor(options.offset) - 1
+    : 0
+  const userLimit = options.limit !== undefined
     ? Math.max(0, Math.floor(options.limit))
     : undefined
+  const endLine = userLimit === undefined
+    ? Number.POSITIVE_INFINITY
+    : startLine + userLimit
 
   const handle = await open(candidate, 'r')
   try {
     const stats = await handle.stat()
-    if (stats.isDirectory()) {
+    if (stats.isDirectory())
       throw new Error(`Path "${displayPath}" is a directory, not a file.`)
-    }
 
-    const startLine = offset && offset > 0
-      ? offset - 1
-      : 0
-    const startLineDisplay = startLine + 1
-    const stopEarlyAfterPage = stats.isFile() && stats.size > maxExactLineCountBytes
+    const stopEarly = stats.isFile() && stats.size > maxExactLineCountBytes
     const end = stats.isFile() && stats.size > 0
       ? stats.size - 1
       : undefined
-    const chunks = handle.createReadStream({ autoClose: false, end })
+    const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 
-    const { firstLineBytes, stoppedEarly, totalFileLines, truncation } = await selectLinesFromStream(
-      chunks,
-      {
-        displayPath,
-        limit,
-        maxBytes,
-        maxLines,
-        startLine,
-        stopEarlyAfterPage,
-      },
-    )
+    const kept: string[] = []
+    let keptBytes = 0
+    let truncatedBy: 'bytes' | 'lines' | null = null
+    let firstLineBytes = 0
+    let firstLineOversized = false
+    let lineIndex = 0
+    let lineBuf = ''
+    let lineBytes = 0
+    let sniffed = 0
+    let stoppedEarly = false
 
-    if (startLine >= totalFileLines) {
-      throw new Error(`Offset ${offset} is beyond end of file (${totalFileLines} lines total)`)
+    const commitLine = () => {
+      if (lineIndex >= startLine && lineIndex < endLine) {
+        if (lineIndex === startLine)
+          firstLineBytes = lineBytes
+
+        if (truncatedBy === null) {
+          if (kept.length === 0 && lineBytes > maxBytes) {
+            firstLineOversized = true
+            truncatedBy = 'bytes'
+          }
+          else if (kept.length >= maxLines) {
+            truncatedBy = 'lines'
+          }
+          else {
+            const added = lineBytes + (kept.length > 0
+              ? 1
+              : 0)
+            if (keptBytes + added > maxBytes) {
+              truncatedBy = 'bytes'
+            }
+            else {
+              kept.push(lineBuf)
+              keptBytes += added
+            }
+          }
+        }
+      }
+      lineIndex++
+      lineBuf = ''
+      lineBytes = 0
     }
 
-    const userLimitedLines = limit === undefined
-      ? undefined
-      : Math.min(startLine + limit, totalFileLines) - startLine
-
-    if (truncation.firstLineExceedsLimit) {
-      return `[Line ${startLineDisplay} is ${formatSize(firstLineBytes)}, exceeds ${formatSize(maxBytes)} limit.]`
+    const consume = (text: string) => {
+      let pos = 0
+      while (pos < text.length) {
+        const nl = text.indexOf('\n', pos)
+        const slice = nl === -1
+          ? text.slice(pos)
+          : text.slice(pos, nl)
+        if (lineIndex >= startLine && lineIndex < endLine && truncatedBy === null) {
+          // Never accumulate an oversized single line in V8 heap; only track its byte length.
+          if (lineBytes <= maxBytes)
+            lineBuf += slice
+          lineBytes += Buffer.byteLength(slice, 'utf8')
+        }
+        if (nl === -1)
+          break
+        commitLine()
+        pos = nl + 1
+      }
     }
 
-    const body = options.lineNumbers
-      ? formatWithLineNumbers(truncation.content, startLineDisplay)
-      : truncation.content
-
-    if (truncation.truncated) {
-      const endLineDisplay = startLineDisplay + truncation.outputLines - 1
-      const nextOffset = endLineDisplay + 1
-      const totalLabel = stoppedEarly
-        ? ` (${formatSize(stats.size)} file`
-        : ` of ${totalFileLines}`
-
-      if (truncation.truncatedBy === 'lines') {
-        const suffix = stoppedEarly
-          ? `${totalLabel}, ${maxLines} lines limit)`
-          : totalLabel
-        return `${body}\n\n[Showing lines ${startLineDisplay}-${endLineDisplay}${suffix}. Use offset=${nextOffset} to continue.]`
+    for await (const raw of handle.createReadStream({ autoClose: false, end })) {
+      const chunk = raw instanceof Uint8Array
+        ? raw
+        : Uint8Array.from(raw)
+      if (sniffed < BINARY_SNIFF_BYTES) {
+        if (isBinaryBuffer(chunk.subarray(0, BINARY_SNIFF_BYTES - sniffed)))
+          throw new Error(`Cannot read binary file: ${displayPath}`)
+        sniffed += chunk.length
       }
 
-      const suffix = stoppedEarly
-        ? `${totalLabel}, ${formatSize(maxBytes)} limit)`
-        : `${totalLabel} (${formatSize(maxBytes)} limit)`
-      return `${body}\n\n[Showing lines ${startLineDisplay}-${endLineDisplay}${suffix}. Use offset=${nextOffset} to continue.]`
+      consume(decoder.decode(chunk, { stream: true }))
+      if (stopEarly && (truncatedBy !== null || lineIndex > endLine || (lineIndex === startLine && lineBytes > maxBytes))) {
+        stoppedEarly = true
+        if (lineIndex === startLine && lineBytes > maxBytes)
+          commitLine()
+        break
+      }
     }
 
-    if (userLimitedLines !== undefined && (stoppedEarly || startLine + userLimitedLines < totalFileLines)) {
-      const nextOffset = startLine + userLimitedLines + 1
-      if (stoppedEarly) {
-        return `${body}\n\n[More lines remain in ${formatSize(stats.size)} file. Use offset=${nextOffset} to continue.]`
-      }
-      const remaining = totalFileLines - (startLine + userLimitedLines)
-      return `${body}\n\n[${remaining} more lines in file. Use offset=${nextOffset} to continue.]`
+    if (!stoppedEarly) {
+      consume(decoder.decode())
+      commitLine()
+    }
+
+    const totalLines = lineIndex
+    const startDisplay = startLine + 1
+    if (startLine >= totalLines)
+      throw new Error(`Offset ${options.offset} is beyond end of file (${totalLines} lines total)`)
+
+    if (firstLineOversized)
+      return `[Line ${startDisplay} is ${formatSize(firstLineBytes)}, exceeds ${formatSize(maxBytes)} limit.]`
+
+    const rawBody = kept.join('\n')
+    const body = options.lineNumbers && rawBody.length > 0
+      ? rawBody.split('\n').map((line, i) => `${startDisplay + i} | ${line}`).join('\n')
+      : rawBody
+
+    if (truncatedBy !== null) {
+      const endDisplay = startDisplay + kept.length - 1
+      const next = endDisplay + 1
+      const limitLabel = truncatedBy === 'lines'
+        ? `${maxLines} lines limit`
+        : `${formatSize(maxBytes)} limit`
+      const detail = stoppedEarly
+        ? ` (${formatSize(stats.size)} file, ${limitLabel})`
+        : truncatedBy === 'bytes'
+          ? ` of ${totalLines} (${limitLabel})`
+          : ` of ${totalLines}`
+      return appendNotices(body, [`Showing lines ${startDisplay}-${endDisplay}${detail}. Use offset=${next} to continue.`])
+    }
+
+    if (userLimit !== undefined && (stoppedEarly || startLine + userLimit < totalLines)) {
+      const next = startLine + userLimit + 1
+      const notice = stoppedEarly
+        ? `More lines remain in ${formatSize(stats.size)} file. Use offset=${next} to continue.`
+        : `${totalLines - (startLine + userLimit)} more lines in file. Use offset=${next} to continue.`
+      return appendNotices(body, [notice])
     }
 
     return body
   }
   finally {
     await handle.close()
-  }
-}
-
-function formatWithLineNumbers(content: string, startLine: number): string {
-  if (content.length === 0) {
-    return ''
-  }
-
-  return content
-    .split('\n')
-    .map((line, index) => `${startLine + index} | ${line}`)
-    .join('\n')
-}
-
-async function selectLinesFromStream(
-  chunks: AsyncIterable<Buffer | Uint8Array>,
-  options: {
-    displayPath: string
-    limit: number | undefined
-    maxBytes: number
-    maxLines: number
-    startLine: number
-    stopEarlyAfterPage: boolean
-  },
-): Promise<StreamedSelection> {
-  const { displayPath, limit, maxBytes, maxLines, startLine, stopEarlyAfterPage } = options
-  const endLine = limit === undefined
-    ? Number.POSITIVE_INFINITY
-    : startLine + limit
-  const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
-  const storedLines: string[] = []
-  let storedBytes = 0
-  let storedPastCaps = false
-  let line = 0
-  let selectedLines = 0
-  let selectedBytes = 0
-  let firstLineBytes = 0
-  let lastLineEmpty = true
-  let pieces: string[] | undefined = []
-  let lineBytes = 0
-  let lineHasText = false
-  let sniffedBytes = 0
-  let stoppedEarly = false
-
-  const appendToLine = (text: string, start: number, end: number) => {
-    lineHasText = true
-    if (!pieces) {
-      return
-    }
-    const piece = text.slice(start, end)
-    // Never buffer an oversized single line into V8 memory; only measure its byte length.
-    if (lineBytes <= maxBytes) {
-      pieces.push(piece)
-    }
-    lineBytes += Buffer.byteLength(piece, 'utf8')
-  }
-
-  const finishLine = () => {
-    if (pieces) {
-      if (selectedLines === 0) {
-        firstLineBytes = lineBytes
-      }
-      if (storedLines.length > maxLines || storedBytes > maxBytes) {
-        storedPastCaps = true
-      }
-      const text = pieces.join('')
-      storedBytes += Buffer.byteLength(text, 'utf8') + (storedLines.length > 0
-        ? 1
-        : 0)
-      storedLines.push(text)
-    }
-    selectedLines++
-    lastLineEmpty = !lineHasText
-    pieces = storedPastCaps
-      ? undefined
-      : []
-    lineBytes = 0
-    lineHasText = false
-  }
-
-  const select = (text: string) => {
-    let position = 0
-    let selectionStart = -1
-
-    while (true) {
-      const selected = line >= startLine && line < endLine
-      if (selected && selectionStart === -1) {
-        selectionStart = position
-      }
-      const newline = text.indexOf('\n', position)
-      const end = newline === -1
-        ? text.length
-        : newline
-      if (selected && end > position) {
-        appendToLine(text, position, end)
-      }
-      if (newline === -1) {
-        break
-      }
-      if (selected) {
-        finishLine()
-        if (line + 1 === endLine) {
-          selectedBytes += Buffer.byteLength(text.slice(selectionStart, newline), 'utf8')
-          selectionStart = -1
-        }
-      }
-      line++
-      position = newline + 1
-    }
-
-    if (selectionStart !== -1) {
-      selectedBytes += Buffer.byteLength(text.slice(selectionStart), 'utf8')
-    }
-  }
-
-  for await (const rawChunk of chunks) {
-    const chunk = rawChunk instanceof Uint8Array
-      ? rawChunk
-      : Uint8Array.from(rawChunk)
-
-    if (sniffedBytes < BINARY_SNIFF_BYTES) {
-      const remaining = BINARY_SNIFF_BYTES - sniffedBytes
-      if (isBinaryBuffer(chunk.subarray(0, remaining))) {
-        throw new Error(`Cannot read binary file: ${displayPath}`)
-      }
-      sniffedBytes += chunk.length
-    }
-
-    select(decoder.decode(chunk, { stream: true }))
-
-    if (stopEarlyAfterPage && (
-      storedPastCaps
-      || (limit !== undefined && line > endLine)
-      || (selectedLines === 0 && line === startLine && lineBytes > maxBytes)
-    )) {
-      stoppedEarly = true
-      if (storedLines.length === 0 && lineHasText) {
-        finishLine()
-      }
-      break
-    }
-  }
-
-  if (!stoppedEarly) {
-    select(decoder.decode())
-    if (line >= startLine && line < endLine) {
-      finishLine()
-    }
-  }
-
-  const truncation: TruncationResult = {
-    ...truncateHead(storedLines.join('\n'), { maxBytes, maxLines }),
-    totalBytes: selectedBytes,
-    totalLines: selectedBytes === 0
-      ? 0
-      : selectedLines - (lastLineEmpty ? 1 : 0),
-  }
-
-  return {
-    firstLineBytes,
-    stoppedEarly,
-    totalFileLines: line + 1,
-    truncation,
   }
 }

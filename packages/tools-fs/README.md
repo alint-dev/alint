@@ -37,7 +37,7 @@ const bare = createTools(ctx.cwd, {
 use `options.extraIgnore` or spread `DEFAULT_IGNORE_PATTERNS` to extend them instead.
 Nested `.gitignore` files are honored by default (`gitignore: true`) across all four tools, including `read`.
 
-The underlying functions (`readFile`, `grepFiles`, `findFiles`, `listDirectory`, `listFiles`, `walkFiles`, `truncateHead`, `truncateLine`) are exported as well.
+The underlying functions (`readFile`, `grepFiles`, `findFiles`, `listDirectory`, `listFiles`, `walkFiles`, `truncateLine`) are exported as well.
 
 ## When to use
 

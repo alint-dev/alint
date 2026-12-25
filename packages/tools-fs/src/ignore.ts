@@ -1,13 +1,13 @@
 import { lstat, realpath } from 'node:fs/promises'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 
 import Gitignore from 'gitignore-fs'
 
 import { minimatch } from 'minimatch'
+import { dirname, isAbsolute, relative, resolve } from 'pathe'
 
 const windowsDrivePrefix = /^[a-z]:[\\/]/i
 const parentTraversalSegment = /(?:^|[\\/])\.\.(?:[\\/]|$)/
-const minimatchOptions = { dot: true }
+const globOpts = { dot: true }
 
 export const BINARY_SNIFF_BYTES = 8192
 
@@ -25,7 +25,7 @@ export interface IgnoreMatcher {
 }
 
 export interface IgnoreOptions {
-  /** Additional ignore globs merged on top of the base ignore list (for example from alint config). */
+  /** Additional ignore globs merged on top of the base ignore list (e.g. from alint config). */
   extraIgnore?: readonly string[] | string
   /** Whether to honor nested `.gitignore` files. Defaults to `true`. */
   gitignore?: boolean
@@ -33,226 +33,139 @@ export interface IgnoreOptions {
   ignore?: readonly string[] | string
 }
 
-export interface ResolveContainedPathOptions {
-  label?: string
-}
-
 export function assertRelativePattern(pattern: string): void {
-  const normalized = pattern.startsWith('!')
+  const raw = pattern.startsWith('!')
     ? pattern.slice(1)
     : pattern
-
   if (
-    isAbsolute(normalized)
-    || normalized.startsWith('/')
-    || normalized.startsWith('\\')
-    || windowsDrivePrefix.test(normalized)
-    || parentTraversalSegment.test(normalized)
+    isAbsolute(raw)
+    || raw.startsWith('/')
+    || raw.startsWith('\\')
+    || windowsDrivePrefix.test(raw)
+    || parentTraversalSegment.test(raw)
   ) {
     throw new Error(`Glob pattern "${pattern}" must stay within the project root; use a relative pattern without ".." segments.`)
   }
 }
 
-export function assertRelativePatterns(patterns: readonly string[] | string | undefined): string[] {
-  if (patterns === undefined) {
-    return ['**/*']
-  }
-
-  const list = toStringArray(patterns)
-  for (const pattern of list) {
-    assertRelativePattern(pattern)
-  }
-
-  return list
-}
-
 export function createIgnoreMatcher(cwd: string, options: IgnoreOptions = {}): IgnoreMatcher {
-  const projectRoot = resolve(cwd)
-  const patterns = resolveEffectiveIgnorePatterns(options)
+  const root = resolve(cwd)
+  const base = options.ignore === undefined
+    ? [...DEFAULT_IGNORE_PATTERNS]
+    : toStringArray(options.ignore)
+  const patterns = [
+    ...base,
+    ...toStringArray(options.extraIgnore),
+  ]
   const gitignore = options.gitignore === false
     ? undefined
     : new Gitignore()
 
   const isIgnoredDirectory = async (absolutePath: string): Promise<boolean> => {
-    const rel = toPosixPath(relative(projectRoot, absolutePath))
-
-    if (rel === '' || rel === '.') {
+    const rel = relative(root, absolutePath)
+    if (!rel || rel === '.')
       return false
-    }
-
-    if (matchesIgnoredDirectory(rel, patterns)) {
+    if (matchesDirGlob(rel, patterns))
       return true
-    }
-
-    if (gitignore) {
-      return await gitignore.ignores(`${absolutePath}/`)
-    }
-
-    return false
+    return gitignore
+      ? await gitignore.ignores(`${absolutePath}/`)
+      : false
   }
 
   const isIgnoredFile = async (absolutePath: string): Promise<boolean> => {
-    const rel = toPosixPath(relative(projectRoot, absolutePath))
-
-    if (rel === '' || rel === '.' || rel === '..' || rel.startsWith('../')) {
+    const rel = relative(root, absolutePath)
+    if (!rel || rel === '.' || isOutside(rel))
       return false
-    }
-
-    if (matchesIgnoredFile(rel, patterns)) {
+    if (patterns.some(p => minimatch(rel, p, globOpts)))
       return true
-    }
 
-    // Check every ancestor directory segment against glob ignore patterns so
-    // patterns like `data/` or `**/secrets/**` also block direct `read("data/local.db")`.
-    const segments = rel.split('/')
-    let ancestor = ''
-    for (let index = 0; index < segments.length - 1; index++) {
-      ancestor = ancestor
-        ? `${ancestor}/${segments[index]}`
-        : segments[index]
-      if (matchesIgnoredDirectory(ancestor, patterns)) {
+    // Check ancestor directories so dir patterns like `data/` also block `read("data/local.db")`.
+    const parts = rel.split('/')
+    for (let i = 1; i < parts.length; i++) {
+      if (matchesDirGlob(parts.slice(0, i).join('/'), patterns))
         return true
-      }
     }
 
-    if (gitignore) {
-      return await gitignore.ignores(absolutePath)
-    }
-
-    return false
+    return gitignore
+      ? await gitignore.ignores(absolutePath)
+      : false
   }
 
-  return {
-    isIgnoredDirectory,
-    isIgnoredFile,
-  }
+  return { isIgnoredDirectory, isIgnoredFile }
 }
 
-/** Detects binary payloads by checking for NUL (`0x00`) bytes in the sampled prefix. */
+/** Detects binary payloads by scanning the first `BINARY_SNIFF_BYTES` for NUL (`0x00`). */
 export function isBinaryBuffer(bytes: Uint8Array): boolean {
-  const end = Math.min(bytes.length, BINARY_SNIFF_BYTES)
-  for (let index = 0; index < end; index++) {
-    if (bytes[index] === 0) {
-      return true
-    }
-  }
-  return false
+  return bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)
 }
 
 export function resolveContainedDirectory(cwd: string, directory: string | undefined): string {
-  const projectRoot = resolve(cwd)
-  if (!directory) {
-    return projectRoot
-  }
-
-  const candidate = resolve(projectRoot, directory)
-  const rel = relative(projectRoot, candidate)
-
-  // Models frequently pass "/" intending project root, which path.resolve turns into the OS root
-  // and would walk the entire filesystem if not rejected here.
-  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+  const root = resolve(cwd)
+  if (!directory)
+    return root
+  const candidate = resolve(root, directory)
+  if (isOutside(relative(root, candidate)))
     throw new Error(`Directory "${directory}" is outside the project root. Pass a path relative to the project root, or "." for the root.`)
-  }
-
   return candidate
 }
 
-/**
- * Resolves `inputPath` relative to `cwd` and guarantees both the lexical path and its
- * symlink-resolved target (`realpath`) remain inside `cwd`.
- */
+/** Resolves `inputPath` inside `cwd` and verifies its `realpath` target also stays inside `cwd`. */
 export async function resolveContainedPath(
   cwd: string,
   inputPath: string | undefined,
-  options: ResolveContainedPathOptions = {},
+  label = 'Path',
 ): Promise<{ candidate: string, realPath: string }> {
-  const label = options.label ?? 'Path'
-  const projectRoot = resolve(cwd)
+  const root = resolve(cwd)
   const candidate = inputPath
-    ? resolve(projectRoot, inputPath)
-    : projectRoot
-  const rel = relative(projectRoot, candidate)
-
-  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    ? resolve(root, inputPath)
+    : root
+  if (isOutside(relative(root, candidate)))
     throw new Error(`${label} "${inputPath}" is outside the project root. Pass a path relative to the project root, or "." for the root.`)
-  }
 
-  const realRoot = await resolveExistingRealpath(projectRoot)
-  const realCandidate = await resolveExistingRealpath(candidate)
-  const realRel = relative(realRoot, realCandidate)
-
-  if (realRel === '..' || realRel.startsWith(`..${sep}`) || isAbsolute(realRel)) {
+  const [realRoot, realCandidate] = await Promise.all([
+    resolveExistingRealpath(root),
+    resolveExistingRealpath(candidate),
+  ])
+  if (isOutside(relative(realRoot, realCandidate)))
     throw new Error(`${label} "${inputPath}" resolves outside the project root.`)
-  }
 
-  return {
-    candidate,
-    realPath: realCandidate,
-  }
-}
-
-export function resolveEffectiveIgnorePatterns(options: IgnoreOptions = {}): string[] {
-  const base = options.ignore === undefined
-    ? [...DEFAULT_IGNORE_PATTERNS]
-    : toStringArray(options.ignore)
-  const extra = toStringArray(options.extraIgnore)
-
-  return extra.length > 0
-    ? [
-        ...base,
-        ...extra,
-      ]
-    : base
-}
-
-export function toPosixPath(filePath: string): string {
-  return sep === '/'
-    ? filePath
-    : filePath.split(sep).join('/')
+  return { candidate, realPath: realCandidate }
 }
 
 export function toStringArray(value: readonly string[] | string | undefined): string[] {
-  if (Array.isArray(value)) {
+  if (Array.isArray(value))
     return [...value]
-  }
-
   return typeof value === 'string'
     ? [value]
     : []
 }
 
-function matchesIgnoredDirectory(relativePath: string, patterns: readonly string[]): boolean {
-  return patterns.some(pattern =>
-    minimatch(relativePath, pattern, minimatchOptions)
-    || minimatch(`${relativePath}/`, pattern, minimatchOptions)
-    || minimatch(`${relativePath}/__alint__`, pattern, minimatchOptions),
+function isOutside(rel: string): boolean {
+  return rel === '..' || rel.startsWith('../') || isAbsolute(rel)
+}
+
+function matchesDirGlob(rel: string, patterns: readonly string[]): boolean {
+  return patterns.some(p =>
+    minimatch(rel, p, globOpts)
+    || minimatch(`${rel}/`, p, globOpts)
+    || minimatch(`${rel}/__alint__`, p, globOpts),
   )
 }
 
-function matchesIgnoredFile(relativePath: string, patterns: readonly string[]): boolean {
-  return patterns.some(pattern => minimatch(relativePath, pattern, minimatchOptions))
-}
-
-async function resolveExistingRealpath(targetPath: string): Promise<string> {
+async function resolveExistingRealpath(target: string): Promise<string> {
   try {
-    return await realpath(targetPath)
+    return resolve(await realpath(target))
   }
   catch {
-    // If the target itself does not exist (or is a dangling symlink), verify the closest
-    // existing ancestor so symlinks in parent directories still cannot escape the project root.
-    let current = targetPath
+    let current = target
     const suffix: string[] = []
-
     while (true) {
       const parent = dirname(current)
-      if (parent === current) {
-        return targetPath
-      }
-
+      if (parent === current)
+        return target
       try {
         await lstat(parent)
-        const resolvedParent = await realpath(parent)
-        return resolve(resolvedParent, ...suffix.reverse())
+        return resolve(await realpath(parent), ...suffix.reverse())
       }
       catch {
         suffix.push(relative(parent, current))

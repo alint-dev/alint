@@ -31,10 +31,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@alint-js/core": "workspace:*",
     "gitignore-fs": "catalog:",
-    "minimatch": "catalog:"
-  },
-  "devDependencies": {
-    "@alint-js/core": "workspace:*"
+    "minimatch": "catalog:",
+    "pathe": "catalog:",
+    "valibot": "catalog:"
   }
 }

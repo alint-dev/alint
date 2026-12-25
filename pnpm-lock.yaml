@@ -949,16 +949,21 @@ importers:
 
   packages/tools-fs:
     dependencies:
+      '@alint-js/core':
+        specifier: workspace:*
+        version: link:../core
       gitignore-fs:
         specifier: 'catalog:'
         version: 2.2.5
       minimatch:
         specifier: 'catalog:'
         version: 10.2.6
-    devDependencies:
-      '@alint-js/core':
-        specifier: workspace:*
-        version: link:../core
+      pathe:
+        specifier: 'catalog:'
+        version: 2.0.3
+      valibot:
+        specifier: 'catalog:'
+        version: 1.5.0(typescript@6.0.3)
 
   packages/utils: {}
 
