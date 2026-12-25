@@ -6,7 +6,7 @@ import type { IgnoreOptions } from './ignore'
 import { Buffer } from 'node:buffer'
 import { stat } from 'node:fs/promises'
 
-import { relative } from 'pathe'
+import { join, relative } from 'pathe'
 
 import { assertRelativePattern, createIgnoreMatcher, resolveContainedPath } from './ignore'
 import { matchesGlobPattern, walkFiles } from './list'
@@ -25,12 +25,12 @@ export async function findFiles(cwd: string, pattern: string, options: FindOptio
     throw new TypeError('Expected non-empty glob pattern')
 
   assertRelativePattern(pattern)
-  const { candidate: searchPath } = await resolveContainedPath(cwd, options.path, 'Directory')
+  const { candidate: searchPath, realPath } = await resolveContainedPath(cwd, options.path, 'Directory')
   if (!(await stat(searchPath)).isDirectory())
     throw new Error(`Not a directory: ${relative(cwd, searchPath) || '.'}`)
 
   const matcher = createIgnoreMatcher(cwd, options)
-  if (await matcher.isIgnoredDirectory(searchPath))
+  if (await matcher.isIgnoredDirectory(searchPath) || (realPath !== searchPath && await matcher.isIgnoredDirectory(realPath)))
     return 'No files found matching pattern'
 
   const limit = Math.max(1, Math.floor(options.limit ?? DEFAULT_FIND_LIMIT))
@@ -47,8 +47,13 @@ export async function findFiles(cwd: string, pattern: string, options: FindOptio
   let limitReached = false
   let byteLimitReached = false
 
-  for await (const filePath of walkFiles(searchPath, { cwd, matcher })) {
-    const matched = matchesGlobPattern(relative(searchPath, filePath), rawPattern, ignoreCase)
+  for await (const filePath of walkFiles(realPath, { cwd, matcher })) {
+    const relFromSearch = relative(realPath, filePath)
+    const displayFullPath = join(searchPath, relFromSearch)
+    if (realPath !== searchPath && await matcher.isIgnoredFile(displayFullPath))
+      continue
+
+    const matched = matchesGlobPattern(relFromSearch, rawPattern, ignoreCase)
     if (negated
       ? matched
       : !matched) {
@@ -59,21 +64,21 @@ export async function findFiles(cwd: string, pattern: string, options: FindOptio
       break
     }
 
-    const relToRoot = relative(cwd, filePath)
-    count++
+    const relToRoot = relative(cwd, displayFullPath)
     const added = Buffer.byteLength(relToRoot, 'utf8') + (results.length > 0
       ? 1
       : 0)
     if (outputBytes + added > maxBytes) {
       byteLimitReached = true
+      break
     }
-    else {
-      results.push(relToRoot)
-      outputBytes += added
-    }
+
+    count++
+    results.push(relToRoot)
+    outputBytes += added
   }
 
-  if (count === 0)
+  if (count === 0 && !byteLimitReached)
     return 'No files found matching pattern'
 
   const notices: string[] = []

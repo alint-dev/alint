@@ -1,4 +1,4 @@
-import { lstat, realpath } from 'node:fs/promises'
+import { realpath } from 'node:fs/promises'
 
 import Gitignore from 'gitignore-fs'
 
@@ -60,21 +60,44 @@ export function createIgnoreMatcher(cwd: string, options: IgnoreOptions = {}): I
   const gitignore = options.gitignore === false
     ? undefined
     : new Gitignore()
+  let realRootPromise: Promise<string> | undefined
+  const relativeToRoot = async (absolutePath: string): Promise<string | undefined> => {
+    const direct = relative(root, absolutePath)
+    if (!isOutside(direct))
+      return direct
+
+    realRootPromise ??= resolveExistingRealpath(root)
+    const realRoot = await realRootPromise
+    if (realRoot !== root) {
+      const fromReal = relative(realRoot, absolutePath)
+      if (!isOutside(fromReal))
+        return fromReal
+    }
+
+    return undefined
+  }
 
   const isIgnoredDirectory = async (absolutePath: string): Promise<boolean> => {
-    const rel = relative(root, absolutePath)
+    const rel = await relativeToRoot(absolutePath)
     if (!rel || rel === '.')
       return false
     if (matchesDirGlob(rel, patterns))
       return true
+
+    const parts = rel.split('/')
+    for (let i = 1; i < parts.length; i++) {
+      if (matchesDirGlob(parts.slice(0, i).join('/'), patterns))
+        return true
+    }
+
     return gitignore
       ? await gitignore.ignores(`${absolutePath}/`)
       : false
   }
 
   const isIgnoredFile = async (absolutePath: string): Promise<boolean> => {
-    const rel = relative(root, absolutePath)
-    if (!rel || rel === '.' || isOutside(rel))
+    const rel = await relativeToRoot(absolutePath)
+    if (!rel || rel === '.')
       return false
     if (patterns.some(p => minimatch(rel, p, globOpts)))
       return true
@@ -163,12 +186,11 @@ async function resolveExistingRealpath(target: string): Promise<string> {
       const parent = dirname(current)
       if (parent === current)
         return target
+      suffix.push(relative(parent, current))
       try {
-        await lstat(parent)
         return resolve(await realpath(parent), ...suffix.reverse())
       }
       catch {
-        suffix.push(relative(parent, current))
         current = parent
       }
     }
