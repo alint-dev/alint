@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -145,10 +145,137 @@ describe('git discovery', () => {
     await expect(findGitChanges(cwd, { baseRef: '--stat' })).rejects.toBeInstanceOf(GitRefError)
     await expect(findGitChanges(cwd, { baseRef: '   ' })).rejects.toBeInstanceOf(GitRefError)
   })
+
+  it('maps changed lines accurately when diff.noprefix is enabled', async () => {
+    const cwd = await createRepository()
+    await mkdir(join(cwd, 'b'))
+    await writeFile(join(cwd, 'b/nested.ts'), 'first\noriginal\n', 'utf8')
+    await git(cwd, ['add', 'b/nested.ts'])
+    await git(cwd, ['commit', '-m', 'add b/nested.ts'])
+    await git(cwd, ['config', 'diff.noprefix', 'true'])
+
+    await writeFile(join(cwd, 'b/nested.ts'), 'first\nchanged\n', 'utf8')
+    await writeFile(join(cwd, 'unstaged.ts'), 'changed\n', 'utf8')
+
+    const changes = await findDirtyChanges(cwd)
+
+    expect(changes.files).toContain('b/nested.ts')
+    expect(changes.changedLines.get('b/nested.ts')).toEqual([
+      { endLine: 2, startLine: 2 },
+    ])
+    expect(changes.changedLines.get('unstaged.ts')).toEqual([
+      { endLine: 1, startLine: 1 },
+    ])
+  })
+
+  it('maps changed lines accurately when diff.mnemonicPrefix is enabled', async () => {
+    const cwd = await createRepository()
+    await git(cwd, ['config', 'diff.mnemonicPrefix', 'true'])
+    await writeFile(join(cwd, 'unstaged.ts'), 'changed\n', 'utf8')
+
+    const changes = await findDirtyChanges(cwd)
+
+    expect(changes.files).toContain('unstaged.ts')
+    expect(changes.changedLines.get('unstaged.ts')).toEqual([
+      { endLine: 1, startLine: 1 },
+    ])
+  })
+
+  it('skips broken, circular, directory, and nested-repository untracked entries', async () => {
+    const cwd = await createRepository()
+    await mkdir(join(cwd, 'subdir'))
+    await symlink('does-not-exist.ts', join(cwd, 'broken-link.ts'))
+    await symlink('loop-link.ts', join(cwd, 'loop-link.ts'))
+    await symlink('subdir', join(cwd, 'dir-link'))
+
+    const nestedRepo = join(cwd, 'nested-repo')
+    await mkdir(nestedRepo)
+    await git(nestedRepo, ['init'])
+    await writeFile(join(nestedRepo, 'inside.ts'), 'nested\n', 'utf8')
+
+    await writeFile(join(cwd, 'valid-untracked.ts'), 'line one\nline two\n', 'utf8')
+    await symlink('valid-untracked.ts', join(cwd, 'valid-link.ts'))
+
+    const changes = await findDirtyChanges(cwd)
+
+    expect(changes.files).toContain('valid-untracked.ts')
+    expect(changes.files).toContain('valid-link.ts')
+    expect(changes.changedLines.get('valid-untracked.ts')).toEqual([
+      { endLine: 2, startLine: 1 },
+    ])
+    expect(changes.changedLines.get('valid-link.ts')).toEqual([
+      { endLine: 2, startLine: 1 },
+    ])
+    expect(changes.files).not.toContain('broken-link.ts')
+    expect(changes.files).not.toContain('loop-link.ts')
+    expect(changes.files).not.toContain('dir-link')
+    expect(changes.files).not.toContain('nested-repo')
+    expect(changes.files).not.toContain('nested-repo/')
+    expect(changes.changedLines.has('broken-link.ts')).toBe(false)
+    expect(changes.changedLines.has('loop-link.ts')).toBe(false)
+    expect(changes.changedLines.has('dir-link')).toBe(false)
+    expect(changes.changedLines.has('nested-repo')).toBe(false)
+    expect(changes.changedLines.has('nested-repo/')).toBe(false)
+  })
+
+  it('collects staged and untracked changes on an unborn HEAD before the first commit', async () => {
+    const cwd = await createUnbornRepository()
+
+    const emptyChanges = await findDirtyChanges(cwd)
+    expect(emptyChanges.files).toEqual([])
+    expect(emptyChanges.changedLines.size).toBe(0)
+
+    await writeFile(join(cwd, 'staged.ts'), 'first\nsecond\n', 'utf8')
+    await writeFile(join(cwd, 'staged-modified.ts'), 'v1\n', 'utf8')
+    await writeFile(join(cwd, 'staged-deleted.ts'), 'temporary\n', 'utf8')
+    await writeFile(join(cwd, 'untracked.ts'), 'draft\n', 'utf8')
+    await git(cwd, [
+      'add',
+      'staged.ts',
+      'staged-modified.ts',
+      'staged-deleted.ts',
+    ])
+    await writeFile(join(cwd, 'staged-modified.ts'), 'v1\nv2\nv3\n', 'utf8')
+    await rm(join(cwd, 'staged-deleted.ts'))
+
+    const changes = await findDirtyChanges(cwd)
+
+    expect(changes.files).toEqual([
+      'staged-modified.ts',
+      'staged.ts',
+      'untracked.ts',
+    ])
+    expect(changes.changedLines.get('staged.ts')).toEqual([
+      { endLine: 2, startLine: 1 },
+    ])
+    expect(changes.changedLines.get('staged-modified.ts')).toEqual([
+      { endLine: 3, startLine: 1 },
+    ])
+    expect(changes.changedLines.get('untracked.ts')).toEqual([
+      { endLine: 1, startLine: 1 },
+    ])
+    expect(changes.changedLines.has('staged-deleted.ts')).toBe(false)
+  })
+
+  it('throws GitRefError when --base is used on an unborn HEAD', async () => {
+    const unbornCwd = await createUnbornRepository()
+    await expect(findGitChanges(unbornCwd, { baseRef: 'main' })).rejects.toBeInstanceOf(GitRefError)
+
+    const cwd = await createRepository()
+    const baseBranch = (await gitOutput(cwd, ['branch', '--show-current'])).trim()
+    await git(cwd, ['checkout', '--orphan', 'orphan-branch'])
+    await expect(findGitChanges(cwd, { baseRef: baseBranch })).rejects.toBeInstanceOf(GitRefError)
+  })
+
+  it('rejects when called outside a Git repository', async () => {
+    const nonGitDir = await realpath(await mkdtemp(join(tmpdir(), 'alint-non-git-')))
+
+    await expect(findDirtyChanges(nonGitDir)).rejects.toThrow(/not a git repository/i)
+  })
 })
 
 async function createRepository(): Promise<string> {
-  const cwd = await mkdtemp(join(tmpdir(), 'alint-git-'))
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'alint-git-')))
   await git(cwd, ['init'])
   await git(cwd, ['config', 'user.email', 'test@example.com'])
   await git(cwd, ['config', 'user.name', 'Test'])
@@ -169,13 +296,21 @@ async function createRepository(): Promise<string> {
 }
 
 async function createSubmoduleRepository(): Promise<string> {
-  const cwd = await mkdtemp(join(tmpdir(), 'alint-submodule-'))
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'alint-submodule-')))
   await git(cwd, ['init'])
   await git(cwd, ['config', 'user.email', 'test@example.com'])
   await git(cwd, ['config', 'user.name', 'Test'])
   await writeFile(join(cwd, 'input.ts'), 'original\n', 'utf8')
   await git(cwd, ['add', '.'])
   await git(cwd, ['commit', '-m', 'initial'])
+  return cwd
+}
+
+async function createUnbornRepository(): Promise<string> {
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'alint-unborn-')))
+  await git(cwd, ['init'])
+  await git(cwd, ['config', 'user.email', 'test@example.com'])
+  await git(cwd, ['config', 'user.name', 'Test'])
   return cwd
 }
 
