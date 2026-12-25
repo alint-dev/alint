@@ -4,6 +4,7 @@ import type { AlintFileFailure, AlintRunFailure, InferenceUsageRecord, RunOption
 
 import { cwd as processCwd } from 'node:process'
 
+import { resolveIgnoreConfig } from '../config/config-array'
 import { createCacheStore, normalizeRunnerCacheConfig } from './cache'
 import { compareJobOrder, executeRuleJob, resolveRuleExecutionTimeout } from './execution/job'
 import { createRunProgress } from './execution/progress'
@@ -79,6 +80,7 @@ export async function runAlint(options: RunOptions = {}): Promise<RunResult> {
   })
   const cwd = options.cwd ?? processCwd()
   const config = options.config ?? []
+  const ignore = resolveIgnoreConfig(config)
   const setupConfig: SetupConfig = options.setupConfig ?? { providers: [], version: 1 }
   const src = createSourceRuntime({
     extract: createSourceExtractor(cwd, config, () => src),
@@ -104,6 +106,7 @@ export async function runAlint(options: RunOptions = {}): Promise<RunResult> {
     cwd,
     effectiveAgent: input.agent,
     effectiveSettings: input.settings,
+    ignore,
     progress: options.progress,
     rules: input.rules,
     runOptions: options,

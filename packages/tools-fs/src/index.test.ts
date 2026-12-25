@@ -1,12 +1,23 @@
-import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises'
+import { Buffer } from 'node:buffer'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { createTools, DEFAULT_IGNORE_PATTERNS, listFiles } from './index'
+import {
+  createTools,
+  DEFAULT_IGNORE_PATTERNS,
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_LINES,
+  GREP_MAX_LINE_LENGTH,
+  grepFiles,
+  listFiles,
+  readFile,
+} from './index'
 
-async function createProject(): Promise<{ cwd: string, outsidePath: string }> {
+async function createProject(options: { gitInit?: boolean } = {}): Promise<{ cwd: string, outsidePath: string }> {
   const root = await mkdtemp(join(tmpdir(), 'alint-tools-fs-'))
   const cwd = join(root, 'project')
 
@@ -15,8 +26,12 @@ async function createProject(): Promise<{ cwd: string, outsidePath: string }> {
   await mkdir(join(cwd, 'vendor/generated'), { recursive: true })
   await mkdir(join(cwd, '.venv'), { recursive: true })
 
+  if (options.gitInit) {
+    execFileSync('git', ['init', '-q'], { cwd })
+  }
+
   await writeFile(join(cwd, 'README.md'), '# Readme\n')
-  await writeFile(join(cwd, 'src/alpha/keep.txt'), 'alpha NEEDLE line\nsecond line\n')
+  await writeFile(join(cwd, 'src/alpha/keep.txt'), 'alpha NEEDLE line\nsecond line\nthird line\n')
   await writeFile(join(cwd, 'src/beta/keep.txt'), 'beta NEEDLE line\n')
   await writeFile(join(cwd, 'vendor/generated/ignored.txt'), 'vendor NEEDLE line\n')
   await writeFile(join(cwd, '.venv/lib.txt'), 'venv NEEDLE line\n')
@@ -38,166 +53,215 @@ function toolNamed(cwd: string, name: string, options?: Parameters<typeof create
 }
 
 describe('createTools', () => {
-  it('exposes the four filesystem tools', () => {
+  it('exposes the four pi-agent-aligned filesystem tools', () => {
     const names = createTools('/repo').map(tool => tool.name)
 
     expect(names).toEqual([
-      'read_file',
-      'list_files',
-      'search_files',
-      'search_in_files',
+      'read',
+      'grep',
+      'find',
+      'ls',
     ])
   })
 
   it('uses strict-provider-compatible parameter schemas', () => {
     for (const tool of createTools('/repo')) {
       const parameters = tool.parameters as {
+        additionalProperties?: boolean
         properties: Record<string, unknown>
         required?: string[]
       }
 
+      expect(parameters.additionalProperties).toBe(false)
       expect(parameters.required).toEqual(Object.keys(parameters.properties))
     }
 
-    const listParameters = toolNamed('/repo', 'list_files').parameters as {
+    const grepParameters = toolNamed('/repo', 'grep').parameters as {
       properties: Record<string, unknown>
     }
 
-    expect(JSON.stringify(listParameters.properties)).toContain('"type":"null"')
+    expect(JSON.stringify(grepParameters.properties)).toContain('"type":"null"')
   })
 
-  it('lists files while honoring base ignores and glob patterns', async () => {
+  it('finds files while honoring base ignores and glob patterns', async () => {
     const { cwd } = await createProject()
 
-    const listed = String(await toolNamed(cwd, 'list_files').execute({ patterns: '**/*.txt' }))
+    const listed = String(await toolNamed(cwd, 'find').execute({ pattern: '**/*.txt' }))
 
     expect(listed).toContain('src/alpha/keep.txt')
     expect(listed).toContain('src/beta/keep.txt')
-    // vendor is a base default ignore.
     expect(listed).not.toContain('vendor/generated/ignored.txt')
   })
 
-  it('extends the builtins by spreading DEFAULT_IGNORE_PATTERNS', async () => {
+  it('matches basename-only globs at any depth in find', async () => {
     const { cwd } = await createProject()
 
-    const listed = String(await toolNamed(cwd, 'list_files', {
-      ignore: [...DEFAULT_IGNORE_PATTERNS, '**/.venv/**'],
-    }).execute({ patterns: '**/*.txt' }))
+    const listed = String(await toolNamed(cwd, 'find').execute({ pattern: '*.txt' }))
 
     expect(listed).toContain('src/alpha/keep.txt')
-    expect(listed).not.toContain('vendor/generated/ignored.txt') // still ignored via the spread base
-    expect(listed).not.toContain('.venv/lib.txt') // ignored via the added pattern
+    expect(listed).toContain('src/beta/keep.txt')
+  })
+
+  it('extends builtins by spreading DEFAULT_IGNORE_PATTERNS or via extraIgnore', async () => {
+    const { cwd } = await createProject()
+
+    const spreadListed = String(await toolNamed(cwd, 'find', {
+      ignore: [...DEFAULT_IGNORE_PATTERNS, '**/.venv/**'],
+    }).execute({ pattern: '**/*.txt' }))
+
+    expect(spreadListed).toContain('src/alpha/keep.txt')
+    expect(spreadListed).not.toContain('vendor/generated/ignored.txt')
+    expect(spreadListed).not.toContain('.venv/lib.txt')
+
+    const extraListed = String(await toolNamed(cwd, 'find', {
+      extraIgnore: ['**/.venv/**'],
+    }).execute({ pattern: '**/*.txt' }))
+
+    expect(extraListed).toContain('src/alpha/keep.txt')
+    expect(extraListed).not.toContain('vendor/generated/ignored.txt')
+    expect(extraListed).not.toContain('.venv/lib.txt')
   })
 
   it('replaces the builtins when ignore is passed without them', async () => {
     const { cwd } = await createProject()
 
-    const listed = String(await toolNamed(cwd, 'list_files', {
+    const listed = String(await toolNamed(cwd, 'find', {
       ignore: ['**/.venv/**'],
-    }).execute({ patterns: '**/*.txt' }))
+    }).execute({ pattern: '**/*.txt' }))
 
-    expect(listed).not.toContain('.venv/lib.txt') // the only pattern we passed
-    // The base is fully replaced, so vendor is no longer ignored.
+    expect(listed).not.toContain('.venv/lib.txt')
     expect(listed).toContain('vendor/generated/ignored.txt')
   })
 
-  it('reads files relative to cwd and absolute paths outside the project root', async () => {
-    const { cwd, outsidePath } = await createProject()
-
-    const readFile = toolNamed(cwd, 'read_file')
-
-    expect(String(await readFile.execute({ path: 'README.md' }))).toContain('# Readme')
-    expect(String(await readFile.execute({ path: outsidePath }))).toContain('outside project root')
-  })
-
-  it('searches file paths and file contents by substring', async () => {
+  it('lists direct directory contents sorted alphabetically with "/" suffix for directories', async () => {
     const { cwd } = await createProject()
 
-    const pathMatches = String(await toolNamed(cwd, 'search_files').execute({ query: 'alpha/keep' }))
-    const contentMatches = String(await toolNamed(cwd, 'search_in_files').execute({ query: 'NEEDLE' }))
+    const entries = String(await toolNamed(cwd, 'ls').execute({ path: '.' }))
+    const lines = entries.split('\n')
 
-    expect(pathMatches).toContain('src/alpha/keep.txt')
-    expect(pathMatches).not.toContain('src/beta/keep.txt')
-    expect(contentMatches).toContain('src/alpha/keep.txt:1: alpha NEEDLE line')
-    // vendor is ignored, so its NEEDLE never surfaces.
-    expect(contentMatches).not.toContain('vendor/generated/ignored.txt')
+    expect(lines).toContain('README.md')
+    expect(lines).toContain('src/')
+    expect(lines).not.toContain('vendor/')
+    expect(lines).not.toContain('src/alpha/')
   })
 
-  it('scopes search to the requested directory', async () => {
+  it('supports read with offset, limit, and optional 1-based line numbers', async () => {
     const { cwd } = await createProject()
 
-    const contentMatches = String(await toolNamed(cwd, 'search_in_files').execute({ directory: 'src/alpha', query: 'NEEDLE' }))
+    const plain = String(await toolNamed(cwd, 'read').execute({
+      limit: 1,
+      offset: 2,
+      path: 'src/alpha/keep.txt',
+    }))
 
-    expect(contentMatches).toContain('src/alpha/keep.txt')
-    // The same NEEDLE in src/beta is outside the requested directory.
-    expect(contentMatches).not.toContain('src/beta/keep.txt')
+    expect(plain).toContain('second line')
+    expect(plain).not.toContain('alpha NEEDLE line')
+    expect(plain).toContain('Use offset=3 to continue.')
+
+    const numbered = String(await toolNamed(cwd, 'read', { lineNumbers: true }).execute({
+      limit: 2,
+      offset: 2,
+      path: 'src/alpha/keep.txt',
+    }))
+
+    expect(numbered).toContain('2 | second line')
+    expect(numbered).toContain('3 | third line')
+    expect(numbered).not.toMatch(/^\d+ \| \[/)
   })
 
-  it('scopes list_files to the requested directory', async () => {
+  it('truncates read output at DEFAULT_MAX_LINES and DEFAULT_MAX_BYTES with continuation notices', async () => {
+    const { cwd } = await createProject()
+    const manyLines = Array.from({ length: DEFAULT_MAX_LINES + 50 }, (_, index) => `line-${index + 1}`).join('\n')
+    await writeFile(join(cwd, 'src/many.txt'), manyLines)
+
+    const lineTruncated = String(await toolNamed(cwd, 'read').execute({ path: 'src/many.txt' }))
+    expect(lineTruncated).toContain(`Showing lines 1-${DEFAULT_MAX_LINES} of ${DEFAULT_MAX_LINES + 50}`)
+    expect(lineTruncated).toContain(`Use offset=${DEFAULT_MAX_LINES + 1} to continue.`)
+
+    const oversizedLine = 'x'.repeat(DEFAULT_MAX_BYTES + 1024)
+    await writeFile(join(cwd, 'src/single-huge-line.txt'), `${oversizedLine}\n`)
+
+    const oversizedOutput = String(await toolNamed(cwd, 'read').execute({ path: 'src/single-huge-line.txt' }))
+    expect(oversizedOutput).toContain('exceeds 50.0KB limit')
+  })
+
+  it('searches contents with regex, literal, ignoreCase, glob, context, and single-file path', async () => {
     const { cwd } = await createProject()
 
-    const listed = String(await toolNamed(cwd, 'list_files').execute({ directory: 'src/beta', patterns: '**/*.txt' }))
+    const regexMatches = String(await toolNamed(cwd, 'grep').execute({
+      context: 1,
+      glob: '*.txt',
+      ignoreCase: true,
+      path: 'src/alpha',
+      pattern: 'needle\\s+line',
+    }))
 
-    expect(listed).toContain('src/beta/keep.txt')
-    expect(listed).not.toContain('src/alpha/keep.txt')
+    expect(regexMatches).toContain('src/alpha/keep.txt:1: alpha NEEDLE line')
+    expect(regexMatches).toContain('src/alpha/keep.txt-2- second line')
+    expect(regexMatches).not.toContain('src/beta/keep.txt')
+
+    const literalMatches = String(await toolNamed(cwd, 'grep').execute({
+      literal: true,
+      path: 'src/beta/keep.txt',
+      pattern: 'beta NEEDLE',
+    }))
+
+    expect(literalMatches).toBe('src/beta/keep.txt:1: beta NEEDLE line')
   })
 
-  it('rejects directory arguments outside the project root for list and search tools', async () => {
+  it('truncates long grep match lines to GREP_MAX_LINE_LENGTH and enforces match limits', async () => {
+    const { cwd } = await createProject()
+    const longLine = `NEEDLE ${'a'.repeat(GREP_MAX_LINE_LENGTH + 200)}`
+    await writeFile(join(cwd, 'src/long.txt'), `${longLine}\nsecond NEEDLE\n`)
+
+    const matches = String(await toolNamed(cwd, 'grep').execute({
+      limit: 1,
+      path: 'src/long.txt',
+      pattern: 'NEEDLE',
+    }))
+
+    expect(matches).toContain('... [truncated]')
+    expect(matches).toContain('1 matches limit reached. Use limit=2 for more, or refine pattern')
+    expect(matches).toContain(`Some lines truncated to ${GREP_MAX_LINE_LENGTH} chars. Use read tool to see full lines`)
+  })
+
+  it('rejects paths and symlinks outside the project root across all four tools', async () => {
     const { cwd, outsidePath } = await createProject()
     const outsideDir = dirname(outsidePath)
 
-    await expect(toolNamed(cwd, 'list_files').execute({ directory: '..' })).rejects.toThrow(/outside the project root/i)
-    await expect(toolNamed(cwd, 'list_files').execute({ directory: '/' })).rejects.toThrow(/outside the project root/i)
-    await expect(toolNamed(cwd, 'list_files').execute({ directory: outsideDir })).rejects.toThrow(/outside the project root/i)
-    await expect(toolNamed(cwd, 'search_files').execute({ directory: '..', query: 'outside' })).rejects.toThrow(/outside the project root/i)
-    await expect(toolNamed(cwd, 'search_in_files').execute({ directory: '..', query: 'outside' })).rejects.toThrow(/outside the project root/i)
+    await symlink(outsideDir, join(cwd, 'src/escape-dir'))
+    await symlink(outsidePath, join(cwd, 'src/escape-file.txt'))
+
+    await expect(toolNamed(cwd, 'read').execute({ path: '../outside.txt' })).rejects.toThrow(/outside the project root/i)
+    await expect(toolNamed(cwd, 'read').execute({ path: outsidePath })).rejects.toThrow(/outside the project root/i)
+    await expect(toolNamed(cwd, 'read').execute({ path: 'src/escape-file.txt' })).rejects.toThrow(/outside the project root/i)
+    await expect(toolNamed(cwd, 'ls').execute({ path: '..' })).rejects.toThrow(/outside the project root/i)
+    await expect(toolNamed(cwd, 'ls').execute({ path: '/' })).rejects.toThrow(/outside the project root/i)
+    await expect(toolNamed(cwd, 'ls').execute({ path: 'src/escape-dir' })).rejects.toThrow(/outside the project root/i)
+    await expect(toolNamed(cwd, 'find').execute({ path: '..', pattern: '*.txt' })).rejects.toThrow(/outside the project root/i)
+    await expect(toolNamed(cwd, 'grep').execute({ path: '..', pattern: 'outside' })).rejects.toThrow(/outside the project root/i)
+
+    const found = String(await toolNamed(cwd, 'find').execute({ pattern: '**/*.txt' }))
+    expect(found).not.toContain('outside.txt')
+    expect(found).not.toContain('escape-file.txt')
   })
 
   it('rejects glob patterns that escape the project root', async () => {
     const { cwd, outsidePath } = await createProject()
 
-    await expect(toolNamed(cwd, 'list_files').execute({ patterns: '../*.txt' })).rejects.toThrow(/pattern.*outside|relative/i)
-    await expect(toolNamed(cwd, 'list_files').execute({ patterns: outsidePath })).rejects.toThrow(/pattern.*outside|relative/i)
-    await expect(toolNamed(cwd, 'search_files').execute({ patterns: '../**/*.txt', query: 'outside' })).rejects.toThrow(/pattern.*outside|relative/i)
-    await expect(toolNamed(cwd, 'search_in_files').execute({
-      patterns: [outsidePath],
-      query: 'outside',
-    })).rejects.toThrow(/pattern.*outside|relative/i)
+    await expect(toolNamed(cwd, 'find').execute({ pattern: '../*.txt' })).rejects.toThrow(/pattern.*relative|project root/i)
+    await expect(toolNamed(cwd, 'find').execute({ pattern: outsidePath })).rejects.toThrow(/pattern.*relative|project root/i)
+    await expect(toolNamed(cwd, 'grep').execute({ glob: '../**/*.txt', pattern: 'outside' })).rejects.toThrow(/pattern.*relative|project root/i)
   })
 
-  it('does not follow symlinks that point outside the project root', async () => {
-    const { cwd, outsidePath } = await createProject()
-    const outsideDir = dirname(outsidePath)
-
-    await symlink(outsideDir, join(cwd, 'src/escape-link'))
-
-    const listed = String(await toolNamed(cwd, 'list_files').execute({ patterns: '**/*.txt' }))
-
-    expect(listed).toContain('src/alpha/keep.txt')
-    expect(listed).not.toContain('outside.txt')
-  })
-
-  it('coerces JSON-encoded string arrays passed to patterns and ignore', async () => {
+  it('returns explicit empty messages when grep or find match nothing', async () => {
     const { cwd } = await createProject()
 
-    const matches = String(await toolNamed(cwd, 'search_in_files').execute({
-      ignore: '["**/beta/**"]',
-      patterns: '["**/*.txt"]',
-      query: 'NEEDLE',
-    }))
+    const noMatches = String(await toolNamed(cwd, 'grep').execute({ pattern: 'DOES_NOT_EXIST' }))
+    const noFiles = String(await toolNamed(cwd, 'find').execute({ pattern: '*.doesnotexist' }))
 
-    expect(matches).toContain('src/alpha/keep.txt:1: alpha NEEDLE line')
-    expect(matches).not.toContain('src/beta/keep.txt')
-  })
-
-  it('returns an explicit message instead of empty string when search finds no matches', async () => {
-    const { cwd } = await createProject()
-
-    const noContent = String(await toolNamed(cwd, 'search_in_files').execute({ query: 'DOES_NOT_EXIST' }))
-    const noPaths = String(await toolNamed(cwd, 'search_files').execute({ query: 'DOES_NOT_EXIST' }))
-
-    expect(noContent).toContain('No matches found')
-    expect(noPaths).toContain('No file paths matched')
+    expect(noMatches).toBe('No matches found')
+    expect(noFiles).toBe('No files found matching pattern')
   })
 
   it('applies DEFAULT_IGNORE_PATTERNS in listFiles when ignore is omitted', async () => {
@@ -207,5 +271,87 @@ describe('createTools', () => {
 
     expect(listed.some(path => path.endsWith('src/alpha/keep.txt'))).toBe(true)
     expect(listed.some(path => path.endsWith('vendor/generated/ignored.txt'))).toBe(false)
+  })
+
+  // https://github.com/alint-dev/alint/issues/113
+  it('skips oversized and binary files before decoding in grep and rejects binary files in read (Issue #113)', async () => {
+    const { cwd } = await createProject({ gitInit: true })
+
+    // A sparse 1.2 GiB file would immediately fail with ERR_STRING_TOO_LONG or V8 OOM if read
+    // before checking stat().size.
+    const hugePath = join(cwd, 'src/huge.db')
+    await writeFile(hugePath, '')
+    await truncate(hugePath, 1_200_000_000)
+
+    const binaryPath = join(cwd, 'src/small.bin')
+    await writeFile(binaryPath, Buffer.from([
+      0x53,
+      0x51,
+      0x4C,
+      0x69,
+      0x74,
+      0x65,
+      0x00,
+      0x4E,
+      0x45,
+      0x45,
+      0x44,
+      0x4C,
+      0x45,
+    ]))
+
+    const grepResult = await grepFiles(cwd, 'NEEDLE')
+    expect(grepResult).toContain('src/alpha/keep.txt:1: alpha NEEDLE line')
+    expect(grepResult).not.toContain('huge.db')
+    expect(grepResult).not.toContain('small.bin')
+
+    await expect(readFile(cwd, 'src/small.bin')).rejects.toThrow(/binary file/i)
+    await expect(readFile(cwd, 'src/huge.db')).rejects.toThrow(/binary file/i)
+  })
+
+  // https://github.com/alint-dev/alint/issues/113
+  it('honors .gitignore and extraIgnore across read, grep, find, and ls (Issue #113)', async () => {
+    const { cwd } = await createProject({ gitInit: true })
+
+    await mkdir(join(cwd, 'data'), { recursive: true })
+    await mkdir(join(cwd, 'tmp'), { recursive: true })
+    await mkdir(join(cwd, 'config-ignored'), { recursive: true })
+    await writeFile(join(cwd, '.gitignore'), 'data/\ntmp/\n.env\n')
+    await writeFile(join(cwd, '.env'), 'SECRET=NEEDLE\n')
+    await writeFile(join(cwd, 'data/local.txt'), 'data NEEDLE\n')
+    await writeFile(join(cwd, 'tmp/log.txt'), 'tmp NEEDLE\n')
+    await writeFile(join(cwd, 'config-ignored/secret.txt'), 'config NEEDLE\n')
+
+    const tools = createTools(cwd, {
+      extraIgnore: ['config-ignored/**'],
+    })
+    const byName = Object.fromEntries(tools.map(tool => [tool.name, tool]))
+
+    const rootEntries = String(await byName.ls.execute({ path: '.' }))
+    expect(rootEntries).not.toContain('data/')
+    expect(rootEntries).not.toContain('tmp/')
+    expect(rootEntries).not.toContain('.env')
+    expect(rootEntries).not.toContain('config-ignored/')
+
+    const found = String(await byName.find.execute({ pattern: '**/*' }))
+    expect(found).not.toContain('data/local.txt')
+    expect(found).not.toContain('tmp/log.txt')
+    expect(found).not.toContain('.env')
+    expect(found).not.toContain('config-ignored/secret.txt')
+
+    const searched = String(await byName.grep.execute({ pattern: 'NEEDLE' }))
+    expect(searched).toContain('src/alpha/keep.txt:1: alpha NEEDLE line')
+    expect(searched).not.toContain('data/local.txt')
+    expect(searched).not.toContain('tmp/log.txt')
+    expect(searched).not.toContain('.env')
+    expect(searched).not.toContain('config-ignored/secret.txt')
+
+    await expect(byName.read.execute({ path: '.env' })).rejects.toThrow(/ignored/i)
+    await expect(byName.read.execute({ path: 'data/local.txt' })).rejects.toThrow(/ignored/i)
+    await expect(byName.read.execute({ path: 'config-ignored/secret.txt' })).rejects.toThrow(/ignored/i)
+
+    // Explicit opt-out via gitignore: false still allows reading gitignored text files.
+    const optOutRead = String(await readFile(cwd, 'data/local.txt', { gitignore: false }))
+    expect(optOutRead).toContain('data NEEDLE')
   })
 })

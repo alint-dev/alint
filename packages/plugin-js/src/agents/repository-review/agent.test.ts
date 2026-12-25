@@ -75,8 +75,8 @@ function createContext(agent: AgentAdapter, recordUsage = vi.fn()): RuleContext 
 function filesystemTool(name: string): AgentTool {
   return {
     description: name,
-    execute: async () => name === 'read_file'
-      ? 'supporting source'
+    execute: async () => name === 'read'
+      ? '1 | supporting source'
       : 'src/support.ts:1',
     name,
     parameters: {
@@ -102,28 +102,38 @@ describe('reviewRepository', () => {
   beforeEach(() => {
     mockedCreateTools.mockReset()
     mockedCreateTools.mockReturnValue([
-      filesystemTool('read_file'),
-      filesystemTool('list_files'),
-      filesystemTool('search_files'),
-      filesystemTool('search_in_files'),
+      filesystemTool('read'),
+      filesystemTool('grep'),
+      filesystemTool('find'),
+      filesystemTool('ls'),
     ])
   })
 
-  it('reuses the standard filesystem tools without a repository security mode', async () => {
+  it('reuses the standard filesystem tools and forwards project ignore settings', async () => {
     const agent: AgentAdapter = async (request) => {
       await toolNamed(request, 'submit_review').execute({ findings: [] })
       return { answer: 'done' }
     }
 
-    await reviewRepository(createContext(agent), target, options)
+    await reviewRepository({
+      ...createContext(agent),
+      ignore: {
+        gitignore: true,
+        patterns: ['data/**'],
+      },
+    }, target, options)
 
-    expect(mockedCreateTools).toHaveBeenCalledWith('/repo')
+    expect(mockedCreateTools).toHaveBeenCalledWith('/repo', {
+      extraIgnore: ['data/**'],
+      gitignore: true,
+      lineNumbers: true,
+    })
   })
 
   it('returns one structured finding and records model usage', async () => {
     const agent: AgentAdapter = async (request) => {
-      await toolNamed(request, 'search_in_files').execute({ query: 'parse' })
-      await toolNamed(request, 'read_file').execute({ path: 'src/support.ts' })
+      await toolNamed(request, 'grep').execute({ pattern: 'parse' })
+      await toolNamed(request, 'read').execute({ path: 'src/support.ts' })
       await toolNamed(request, 'submit_review').execute({
         findings: [
           {

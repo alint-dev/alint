@@ -1,118 +1,193 @@
 import type { AgentTool } from '@alint-js/core/agent'
 
-import type { SearchOptions } from './search'
+import type { IgnoreOptions } from './ignore'
 
-import { relative } from 'node:path'
-
-import { DEFAULT_IGNORE_PATTERNS, listFiles, resolveContainedDirectory, toStringArray } from './list'
+import { DEFAULT_FIND_LIMIT, findFiles } from './find'
+import { DEFAULT_GREP_LIMIT, grepFiles } from './grep'
+import { DEFAULT_LS_LIMIT, listDirectory } from './ls'
 import { readFile } from './read'
-import { searchFiles, searchInFiles } from './search'
+import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, GREP_MAX_LINE_LENGTH } from './truncate'
 
-export type { ListFilesOptions } from './list'
-export type { SearchOptions } from './search'
-export { DEFAULT_IGNORE_PATTERNS, listFiles, readFile, searchFiles, searchInFiles, toStringArray }
+export type { FindOptions } from './find'
+export { DEFAULT_FIND_LIMIT, findFiles } from './find'
+export type { GrepOptions } from './grep'
+export { DEFAULT_GREP_LIMIT, DEFAULT_MAX_SEARCH_BYTES_PER_FILE, grepFiles } from './grep'
+export type { IgnoreMatcher, IgnoreOptions, ResolveContainedPathOptions } from './ignore'
+export {
+  BINARY_SNIFF_BYTES,
+  createIgnoreMatcher,
+  DEFAULT_IGNORE_PATTERNS,
+  isBinaryBuffer,
+  resolveContainedDirectory,
+  resolveContainedPath,
+  resolveEffectiveIgnorePatterns,
+  toStringArray,
+} from './ignore'
+export type { ListFilesOptions, WalkFilesOptions } from './list'
+export { listFiles, walkFiles } from './list'
+export type { LsOptions } from './ls'
+export { DEFAULT_LS_LIMIT, listDirectory } from './ls'
+export type { ReadFileOptions } from './read'
+export { readFile } from './read'
+export type { TruncationOptions, TruncationResult } from './truncate'
+export {
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_LINES,
+  formatSize,
+  GREP_MAX_LINE_LENGTH,
+  sliceHead,
+  truncateHead,
+  truncateLine,
+} from './truncate'
 
-export interface CreateToolsOptions {
-  ignore?: readonly string[] | string
+export interface CreateToolsOptions extends IgnoreOptions {
+  /** Prefix lines returned by `read` with 1-based line numbers (`N | ...`). */
+  lineNumbers?: boolean
+  /** Maximum file size in bytes that `grep` inspects before skipping (default: 512KB). */
+  maxSearchBytesPerFile?: number
 }
 
 export function createTools(cwd: string, options: CreateToolsOptions = {}): AgentTool[] {
-  const baseIgnore = options.ignore === undefined
-    ? DEFAULT_IGNORE_PATTERNS
-    : toStringArray(options.ignore)
+  const ignoreOptions: IgnoreOptions = {
+    extraIgnore: options.extraIgnore,
+    gitignore: options.gitignore,
+    ignore: options.ignore,
+  }
 
   return [
     {
-      description: 'Read a UTF-8 text file. The path may be relative to the project root or absolute.',
-      execute: input => readFile(cwd, getStringProperty(input, 'path')),
-      name: 'read_file',
-      parameters: {
-        additionalProperties: false,
-        properties: {
-          path: { type: 'string' },
+      description: `Read the contents of a UTF-8 text file within the project root. Respects .gitignore and project ignores. Output is truncated to ${DEFAULT_MAX_LINES} lines or ${DEFAULT_MAX_BYTES / 1024}KB (whichever is hit first). Use offset/limit for large files.`,
+      execute: input => readFile(cwd, getStringProperty(input, 'path'), {
+        ...ignoreOptions,
+        limit: getNumberProperty(input, 'limit'),
+        lineNumbers: options.lineNumbers,
+        offset: getNumberProperty(input, 'offset'),
+      }),
+      name: 'read',
+      parameters: strictObjectSchema({
+        limit: {
+          ...nullableIntegerSchema(),
+          description: 'Optional maximum number of lines to read, or null.',
         },
-        required: ['path'],
-        type: 'object',
-      },
+        offset: {
+          ...nullableIntegerSchema(),
+          description: 'Optional 1-indexed line number to start reading from, or null.',
+        },
+        path: {
+          description: 'Path to the file to read (relative to the project root).',
+          type: 'string',
+        },
+      }),
     },
     {
-      description: 'List files under a directory with optional glob patterns and ignore patterns.',
-      execute: async (input) => {
-        const listOptions = getListOptions(input, baseIgnore)
-        const dir = resolveContainedDirectory(cwd, listOptions.directory)
-        const files = await listFiles(dir, listOptions)
-
-        return files.length > 0
-          ? files.map(path => relative(cwd, path)).join('\n')
-          : 'No files matched.'
-      },
-      name: 'list_files',
-      parameters: fileSearchParameters(false),
+      description: `Search file contents for a pattern within the project root. Returns repo-relative path:line snippets (and path-line- context lines). Respects .gitignore and project ignores. Output is truncated to ${DEFAULT_GREP_LIMIT} matches or ${DEFAULT_MAX_BYTES / 1024}KB (whichever is hit first). Long lines are truncated to ${GREP_MAX_LINE_LENGTH} chars.`,
+      execute: input => grepFiles(cwd, getRequiredStringProperty(input, 'pattern'), {
+        ...ignoreOptions,
+        context: getNumberProperty(input, 'context'),
+        glob: getStringProperty(input, 'glob'),
+        ignoreCase: getBooleanProperty(input, 'ignoreCase'),
+        limit: getNumberProperty(input, 'limit'),
+        literal: getBooleanProperty(input, 'literal'),
+        maxSearchBytesPerFile: options.maxSearchBytesPerFile,
+        path: getStringProperty(input, 'path'),
+      }),
+      name: 'grep',
+      parameters: strictObjectSchema({
+        context: {
+          ...nullableIntegerSchema(),
+          description: 'Optional number of context lines before and after each match, or null (default: 0).',
+        },
+        glob: {
+          ...nullableStringSchema(),
+          description: 'Optional relative glob pattern to filter files (e.g. "src/**/*.ts" or "*.ts"), or null.',
+        },
+        ignoreCase: {
+          ...nullableBooleanSchema(),
+          description: 'Optional case-insensitive search toggle, or null (default: false).',
+        },
+        limit: {
+          ...nullableIntegerSchema(),
+          description: `Optional maximum number of matches to return, or null (default: ${DEFAULT_GREP_LIMIT}).`,
+        },
+        literal: {
+          ...nullableBooleanSchema(),
+          description: 'Optional toggle to treat pattern as a literal substring instead of regex, or null (default: false).',
+        },
+        path: {
+          ...nullableStringSchema(),
+          description: 'Optional directory or file relative to the project root to search, or null for the project root.',
+        },
+        pattern: {
+          description: 'Search pattern (regular expression or literal substring).',
+          type: 'string',
+        },
+      }),
     },
     {
-      description: 'Search listed file paths by substring. Use search_in_files to search file contents.',
-      execute: async (input) => {
-        const query = getRequiredStringProperty(input, 'query')
-        const result = await searchFiles(cwd, query, getListOptions(input, baseIgnore))
-        return result || `No file paths matched "${query}".`
-      },
-      name: 'search_files',
-      parameters: fileSearchParameters(true),
+      description: `Find files by glob pattern within the project root. Returns repo-relative file paths. Respects .gitignore and project ignores. Output is truncated to ${DEFAULT_FIND_LIMIT} results or ${DEFAULT_MAX_BYTES / 1024}KB (whichever is hit first).`,
+      execute: input => findFiles(cwd, getRequiredStringProperty(input, 'pattern'), {
+        ...ignoreOptions,
+        limit: getNumberProperty(input, 'limit'),
+        path: getStringProperty(input, 'path'),
+      }),
+      name: 'find',
+      parameters: strictObjectSchema({
+        limit: {
+          ...nullableIntegerSchema(),
+          description: `Optional maximum number of results to return, or null (default: ${DEFAULT_FIND_LIMIT}).`,
+        },
+        path: {
+          ...nullableStringSchema(),
+          description: 'Optional directory relative to the project root to search in, or null for the project root.',
+        },
+        pattern: {
+          description: 'Relative glob pattern (e.g. "src/**/*.ts" or "*.ts").',
+          type: 'string',
+        },
+      }),
     },
     {
-      description: 'Search file contents by literal substring and return path:line snippets.',
-      execute: async (input) => {
-        const query = getRequiredStringProperty(input, 'query')
-        const result = await searchInFiles(cwd, query, getListOptions(input, baseIgnore))
-        return result || `No matches found for "${query}".`
-      },
-      name: 'search_in_files',
-      parameters: fileSearchParameters(true),
+      description: `List directory contents within the project root. Returns entries sorted alphabetically with "/" suffix for directories. Respects .gitignore and project ignores. Output is truncated to ${DEFAULT_LS_LIMIT} entries or ${DEFAULT_MAX_BYTES / 1024}KB (whichever is hit first).`,
+      execute: input => listDirectory(cwd, {
+        ...ignoreOptions,
+        limit: getNumberProperty(input, 'limit'),
+        path: getStringProperty(input, 'path'),
+      }),
+      name: 'ls',
+      parameters: strictObjectSchema({
+        limit: {
+          ...nullableIntegerSchema(),
+          description: `Optional maximum number of entries to return, or null (default: ${DEFAULT_LS_LIMIT}).`,
+        },
+        path: {
+          ...nullableStringSchema(),
+          description: 'Optional directory relative to the project root to list, or null for the project root.',
+        },
+      }),
     },
   ]
 }
 
-function fileSearchParameters(requiresQuery: boolean): Record<string, unknown> {
-  const properties = {
-    directory: {
-      ...nullableStringSchema(),
-      description: 'Optional directory relative to the project root to scope the operation, or null for the project root.',
-    },
-    ignore: {
-      ...stringOrStringArraySchema(),
-      description: 'Optional relative glob patterns (e.g. ["**/testdata/**"]) to exclude, or null.',
-    },
-    patterns: {
-      ...stringOrStringArraySchema(),
-      description: 'Optional relative glob patterns (e.g. ["**/*.go"]) to include, or null to include all files.',
-    },
-    ...(requiresQuery
-      ? {
-          query: {
-            description: 'Literal substring to search for.',
-            type: 'string',
-          },
-        }
-      : {}),
+function getBooleanProperty(input: unknown, key: string): boolean | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return undefined
   }
 
-  return {
-    additionalProperties: false,
-    properties,
-    required: Object.keys(properties),
-    type: 'object',
-  }
+  const value = (input as Record<string, unknown>)[key]
+  return typeof value === 'boolean'
+    ? value
+    : undefined
 }
 
-function getListOptions(input: unknown, baseIgnore: readonly string[]): SearchOptions {
-  return {
-    directory: getStringProperty(input, 'directory'),
-    ignore: [
-      ...baseIgnore,
-      ...toStringArray(getStringOrStringArrayProperty(input, 'ignore')),
-    ],
-    patterns: getStringOrStringArrayProperty(input, 'patterns'),
+function getNumberProperty(input: unknown, key: string): number | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return undefined
   }
+
+  const value = (input as Record<string, unknown>)[key]
+  return typeof value === 'number' && Number.isFinite(value)
+    ? value
+    : undefined
 }
 
 function getRequiredStringProperty(input: unknown, key: string): string {
@@ -125,44 +200,33 @@ function getRequiredStringProperty(input: unknown, key: string): string {
   return value
 }
 
-function getStringOrStringArrayProperty(input: unknown, key: string): readonly string[] | string | undefined {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    return undefined
-  }
-
-  const value = (input as Record<string, unknown>)[key]
-
-  if (typeof value === 'string') {
-    const trimmed = value.trim()
-    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed)
-        if (Array.isArray(parsed) && parsed.every(item => typeof item === 'string')) {
-          return parsed
-        }
-      }
-      catch {
-        // Fall through to treat as a literal glob pattern.
-      }
-    }
-    return value
-  }
-
-  return Array.isArray(value) && value.every(item => typeof item === 'string')
-    ? value
-    : undefined
-}
-
 function getStringProperty(input: unknown, key: string): string | undefined {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return undefined
   }
 
   const value = (input as Record<string, unknown>)[key]
-
   return typeof value === 'string'
     ? value
     : undefined
+}
+
+function nullableBooleanSchema(): Record<string, unknown> {
+  return {
+    anyOf: [
+      { type: 'boolean' },
+      { type: 'null' },
+    ],
+  }
+}
+
+function nullableIntegerSchema(): Record<string, unknown> {
+  return {
+    anyOf: [
+      { type: 'integer' },
+      { type: 'null' },
+    ],
+  }
 }
 
 function nullableStringSchema(): Record<string, unknown> {
@@ -174,15 +238,11 @@ function nullableStringSchema(): Record<string, unknown> {
   }
 }
 
-function stringOrStringArraySchema(): Record<string, unknown> {
+function strictObjectSchema(properties: Record<string, unknown>): Record<string, unknown> {
   return {
-    anyOf: [
-      { type: 'string' },
-      {
-        items: { type: 'string' },
-        type: 'array',
-      },
-      { type: 'null' },
-    ],
+    additionalProperties: false,
+    properties,
+    required: Object.keys(properties),
+    type: 'object',
   }
 }

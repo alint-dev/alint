@@ -66,7 +66,7 @@ describe('basic-coding-agent declarative preset', () => {
     }
     const seen: RunnerContext[] = []
     const steps = [
-      callTool('read_file', 'call-read', { path: 'src/utils.py' }, { inputTokens: 10, outputTokens: 5, totalTokens: 15 }),
+      callTool('read', 'call-read', { path: 'src/utils.py' }, { inputTokens: 10, outputTokens: 5, totalTokens: 15 }),
       callTool('report_findings', 'call-report', report, { inputTokens: 20, outputTokens: 5, totalTokens: 25 }),
     ]
     const runner: Runner = async (context) => {
@@ -87,7 +87,7 @@ describe('basic-coding-agent declarative preset', () => {
             readCalls.push(input)
             return 'contents'
           },
-          name: 'read_file',
+          name: 'read',
           parameters: { type: 'object' },
         },
       ],
@@ -103,7 +103,7 @@ describe('basic-coding-agent declarative preset', () => {
         type: 'message',
       },
     ])
-    expect(seen[0].tools.map(tool => tool.function.name)).toEqual(['read_file', 'report_findings'])
+    expect(seen[0].tools.map(tool => tool.function.name)).toEqual(['read', 'report_findings'])
     expect(seen[1].input.at(-1)).toEqual({ call_id: 'call-read', output: 'contents', type: 'function_call_output' })
     expect(readCalls).toEqual([
       { path: 'src/utils.py' },
@@ -151,7 +151,7 @@ describe('basic-coding-agent declarative preset', () => {
     let calls = 0
     const runner: Runner = async () => {
       calls += 1
-      return callTool('read_file', `call-read-${calls}`, { path: 'src/other.ts' })
+      return callTool('read', `call-read-${calls}`, { path: 'src/other.ts' })
     }
 
     await expect(createCodingAgent(model, runner).run({
@@ -163,11 +163,11 @@ describe('basic-coding-agent declarative preset', () => {
         {
           description: 'Read file',
           execute: () => 'contents',
-          name: 'read_file',
+          name: 'read',
           parameters: { type: 'object' },
         },
       ],
-    })).rejects.toThrow('basic-coding-agent stopped without calling report_findings (steps: 50/50, lastTool: read_file)')
+    })).rejects.toThrow('basic-coding-agent stopped without calling report_findings (steps: 50/50, lastTool: read)')
 
     expect(calls).toBe(50)
   })

@@ -69,6 +69,7 @@ export function createBasicStructuredRule(rule: DeclarativeRuleDefinition): Rule
         const file = await ctx.src.readFile(target.file)
         const supplementalFiles = await collectSupplementalFiles({
           cwd: ctx.cwd,
+          ignore: ctx.ignore,
           includeFiles: rule.includeFiles,
           logger: ctx.logger,
           targetFilePath: target.file.path,
@@ -193,6 +194,7 @@ export function reportDeclarativeFindings(options: ReportDeclarativeFindingsOpti
 
 async function collectSupplementalFiles(options: {
   cwd: string
+  ignore?: RuleContext['ignore']
   includeFiles?: readonly string[]
   logger?: RuleContext['logger']
   targetFilePath: string
@@ -202,7 +204,11 @@ async function collectSupplementalFiles(options: {
   }
 
   const targetFilePath = resolve(options.targetFilePath)
-  const filePaths = (await listFiles(options.cwd, { patterns: options.includeFiles }))
+  const filePaths = (await listFiles(options.cwd, {
+    extraIgnore: options.ignore?.patterns,
+    gitignore: options.ignore?.gitignore,
+    patterns: options.includeFiles,
+  }))
     .map(filePath => resolve(filePath))
     .filter(filePath => filePath !== targetFilePath)
     .sort()

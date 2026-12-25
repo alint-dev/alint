@@ -8,6 +8,7 @@ import {
   resolveConfigForDirectory,
   resolveConfigForFile,
   resolveConfigForProject,
+  resolveIgnoreConfig,
 } from './config-array'
 
 describe('config array resolution', () => {
@@ -440,5 +441,29 @@ describe('config array resolution', () => {
     expect(() => resolveConfigForFile('/repo/main.go', [
       recursiveConfig,
     ], { cwd: '/repo' })).toThrow('Circular inline config extends.')
+  })
+
+  // https://github.com/alint-dev/alint/issues/113
+  it('resolves global ignore patterns and gitignore setting from config array (Issue #113)', () => {
+    const resolved = resolveIgnoreConfig([
+      {
+        ignore: { gitignore: true },
+        ignores: ['data/**', 'tmp/**'],
+        name: 'global ignores',
+      },
+      {
+        files: ['**/*.ts'],
+        ignores: ['src/generated/**'],
+        rules: { 'review/file-review': 'warn' },
+      },
+      {
+        ignores: ['tmp/**', 'secrets/**'],
+      },
+    ])
+
+    expect(resolved).toEqual({
+      gitignore: true,
+      patterns: ['data/**', 'tmp/**', 'secrets/**'],
+    })
   })
 })

@@ -38,6 +38,7 @@ export type {
   RuleContext,
   RuleDefinition,
   RuleHandlers,
+  RuleIgnoreConfig,
   RuleInferenceUsageRecord,
   RuleRegistry,
   RuleSeverity,
