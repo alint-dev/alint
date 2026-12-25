@@ -73,7 +73,10 @@ async function collectAgentContext(options: {
       '',
       `Reviewed Go source with line numbers:\n\n${formatSourceWithLineNumbers(options.source)}`,
     ].filter(Boolean).join('\n'),
-    tools: createTools(options.ctx.cwd),
+    tools: createTools(options.ctx.cwd, {
+      extraIgnore: options.ctx.ignore?.patterns,
+      gitignore: options.ctx.ignore?.gitignore,
+    }),
   })
   const answer = result?.answer.trim()
 

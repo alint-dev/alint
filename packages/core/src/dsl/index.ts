@@ -23,6 +23,7 @@ export type {
   RuleContext,
   RuleDefinition,
   RuleHandlers,
+  RuleIgnoreConfig,
   RuleInferenceUsageRecord,
   RuleOptionsInput,
   RuleOptionsOutput,

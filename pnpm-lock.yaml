@@ -347,9 +347,6 @@ catalogs:
     tinyexec:
       specifier: ^1.3.1
       version: 1.3.1
-    tinyglobby:
-      specifier: ^0.2.17
-      version: 0.2.17
     tinyrainbow:
       specifier: ^3.2.0
       version: 3.2.0
@@ -955,13 +952,21 @@ importers:
 
   packages/tools-fs:
     dependencies:
-      tinyglobby:
-        specifier: 'catalog:'
-        version: 0.2.17
-    devDependencies:
       '@alint-js/core':
         specifier: workspace:*
         version: link:../core
+      gitignore-fs:
+        specifier: 'catalog:'
+        version: 2.2.5
+      minimatch:
+        specifier: 'catalog:'
+        version: 10.2.6
+      pathe:
+        specifier: 'catalog:'
+        version: 2.0.3
+      valibot:
+        specifier: 'catalog:'
+        version: 1.5.0(typescript@6.0.3)
 
   packages/utils: {}
 

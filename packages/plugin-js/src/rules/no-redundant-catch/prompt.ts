@@ -1,7 +1,7 @@
 export const redundantCatchInstructions = `
 Review the target only for catch blocks that are removable because the protected expression already guarantees the same normalized error contract.
 
-Inspect every target try/catch. When a try returns or awaits an imported or local helper, use repository search and read_file to inspect that helper and the domain-error definition. Build an explicit exit table covering successful return, domain errors, other callback errors, and errors from retry delay, cleanup, or helper internals. Cite the exact repo-relative path:line that proves the callee's error postcondition.
+Inspect every target try/catch. When a try returns or awaits an imported or local helper, use repository search (grep/find) and read to inspect that helper and the domain-error definition. Build an explicit exit table covering successful return, domain errors, other callback errors, and errors from retry delay, cleanup, or helper internals. Cite the exact repo-relative path:line that proves the callee's error postcondition.
 
 A high-signal shape is \`try { return await retryOrNormalizationHelper(callback, descriptor) } catch (error) { ... }\` when the helper rethrows the domain error and wraps every remaining callback error with the same descriptor, while the outer catch preserves domain-error identity and wraps its non-domain branch with the same descriptor. Compare every descriptor field. When they match and the helper exposes no other real error exit, the outer non-domain branch is unreachable and the whole catch is removable.
 

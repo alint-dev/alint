@@ -1,4 +1,3 @@
-import type { AgentTool } from '@alint-js/core/agent'
 import type { FileTarget, RuleContext } from '@alint-js/plugin'
 
 import type { NonEmptyCategories, RepositoryFinding, RepositoryFindingWithRequiredEvidence } from './finding'
@@ -13,7 +12,7 @@ import { createSubmitReviewTool } from './finding'
 
 const BASE_INSTRUCTIONS = [
   'Review only the requested repository question.',
-  'Use list, search, and read tools to inspect relevant definitions, consumers, and package boundaries before reporting.',
+  'Use read, grep, find, and ls tools to inspect relevant definitions, consumers, and package boundaries before reporting.',
   'Cite repository evidence with repo-relative path:line locations.',
   'Complete the review by calling submit_review exactly once; submit an empty findings array when the review is clean.',
 ].join('\n')
@@ -76,7 +75,11 @@ export async function reviewRepository<Category extends string>(
       }),
     ].join('\n\n'),
     tools: [
-      ...withNumberedReads(createTools(ctx.cwd)),
+      ...createTools(ctx.cwd, {
+        extraIgnore: ctx.ignore?.patterns,
+        gitignore: ctx.ignore?.gitignore,
+        lineNumbers: true,
+      }),
       submission.tool,
     ],
   })
@@ -125,13 +128,4 @@ function repositoryRelativePath(cwd: string, filePath: string): string {
     ? relative(cwd, filePath)
     : filePath
   return normalize(relativePath).split(sep).join('/')
-}
-
-function withNumberedReads(tools: AgentTool[]): AgentTool[] {
-  return tools.map(tool => tool.name === 'read_file'
-    ? {
-        ...tool,
-        execute: async input => formatSourceWithLineNumbers(String(await tool.execute(input))),
-      }
-    : tool)
 }

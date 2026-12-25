@@ -14,7 +14,7 @@ import { createSubmitReviewTool } from './finding'
 
 const baseInstructions = [
   'Review only the requested repository question.',
-  'Use list, search, and read tools to inspect relevant definitions, consumers, and package boundaries before reporting.',
+  'Use read, grep, find, and ls tools to inspect relevant definitions, consumers, and package boundaries before reporting.',
   'Cite repository evidence with repo-relative path:line locations.',
   'Complete the review by calling submit_review exactly once; submit an empty findings array when the review is clean.',
 ].join('\n')
@@ -82,7 +82,11 @@ export async function reviewRepository<Category extends string>(
       }),
     ].join('\n\n'),
     tools: [
-      ...withNumberedReads(createTools(ctx.cwd)),
+      ...withSafeReads(createTools(ctx.cwd, {
+        extraIgnore: ctx.ignore?.patterns,
+        gitignore: ctx.ignore?.gitignore,
+        lineNumbers: true,
+      })),
       submission.tool,
     ],
   })
@@ -133,16 +137,16 @@ function repositoryRelativePath(cwd: string, filePath: string): string {
   return normalize(relativePath).split(sep).join('/')
 }
 
-function withNumberedReads(tools: AgentTool[]): AgentTool[] {
-  return tools.map(tool => tool.name === 'read_file'
+function withSafeReads(tools: AgentTool[]): AgentTool[] {
+  return tools.map(tool => tool.name === 'read'
     ? {
         ...tool,
         execute: async (input) => {
           try {
-            return formatSourceWithLineNumbers(String(await tool.execute(input)))
+            return String(await tool.execute(input))
           }
           catch (error) {
-            return `read_file failed: ${errorMessageFrom(error) ?? 'unknown error'}`
+            return `read failed: ${errorMessageFrom(error) ?? 'unknown error'}`
           }
         },
       }

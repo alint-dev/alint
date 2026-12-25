@@ -1,97 +1,108 @@
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import type { IgnoreMatcher, IgnoreOptions } from './ignore'
 
-import { glob } from 'tinyglobby'
+import { opendir } from 'node:fs/promises'
+
+import { minimatch } from 'minimatch'
+import { relative, resolve } from 'pathe'
+
+import { assertRelativePattern, createIgnoreMatcher, toStringArray } from './ignore'
 
 const maxListedFiles = 160
-const windowsDrivePrefix = /^[a-z]:[\\/]/i
-const parentTraversalSegment = /(?:^|[\\/])\.\.(?:[\\/]|$)/
+const directoryBufferSize = 256
 
-export const DEFAULT_IGNORE_PATTERNS: readonly string[] = [
-  '**/.git/**',
-  '**/build/**',
-  '**/dist/**',
-  '**/node_modules/**',
-  '**/vendor/**',
-]
-
-export interface ListFilesOptions {
-  ignore?: readonly string[] | string
+export interface ListFilesOptions extends IgnoreOptions {
+  cwd?: string
+  limit?: number
   patterns?: readonly string[] | string
 }
 
+export interface WalkFilesOptions extends IgnoreOptions {
+  cwd?: string
+  matcher?: IgnoreMatcher
+}
+
 export async function listFiles(root: string, options: ListFilesOptions = {}): Promise<string[]> {
-  // Validate patterns before calling tinyglobby so absolute or parent-traversing globs
-  // (for example "/**/*" or "../**/*") fail fast instead of walking outside the workspace root.
-  const patterns = assertRelativePatterns(options.patterns)
-  const ignore = options.ignore === undefined
-    ? [...DEFAULT_IGNORE_PATTERNS]
-    : toStringArray(options.ignore)
+  const patterns = options.patterns === undefined
+    ? ['**/*']
+    : toStringArray(options.patterns)
+  for (const pattern of patterns)
+    assertRelativePattern(pattern)
 
-  try {
-    return (await glob(patterns, {
-      absolute: true,
-      cwd: root,
-      followSymbolicLinks: false,
-      ignore,
-      onlyFiles: true,
-    })).slice(0, maxListedFiles)
+  const searchRoot = resolve(root)
+  const limit = options.limit === undefined
+    ? maxListedFiles
+    : Math.max(0, Math.floor(options.limit))
+  const results: string[] = []
+  if (limit === 0)
+    return results
+
+  const positive = patterns.filter(p => !p.startsWith('!'))
+  const negative = patterns.filter(p => p.startsWith('!')).map(p => p.slice(1))
+
+  for await (const filePath of walkFiles(searchRoot, options)) {
+    const rel = relative(searchRoot, filePath)
+    if (positive.length > 0 && !positive.some(p => matchesGlobPattern(rel, p)))
+      continue
+    if (negative.some(p => matchesGlobPattern(rel, p)))
+      continue
+
+    results.push(filePath)
+    if (results.length >= limit)
+      break
   }
-  catch {
-    return []
-  }
+
+  return results
 }
 
-export function resolveContainedDirectory(cwd: string, directory: string | undefined): string {
-  const projectRoot = resolve(cwd)
-  if (!directory) {
-    return projectRoot
-  }
-
-  const candidate = resolve(projectRoot, directory)
-  const rel = relative(projectRoot, candidate)
-
-  // Models frequently pass "/" intending project root, which path.resolve turns into the OS root
-  // and causes tinyglobby to walk the entire filesystem until V8 runs out of memory.
-  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-    throw new Error(`Directory "${directory}" is outside the project root. Pass a path relative to the project root, or "." for the root.`)
-  }
-
-  return candidate
+export function matchesGlobPattern(relativePath: string, rawPattern: string, ignoreCase = false): boolean {
+  const normalized = rawPattern.replace(/^(?:\.\/)+/, '').replace(/\\/g, '/')
+  return minimatch(relativePath, normalized, {
+    dot: true,
+    matchBase: !normalized.includes('/'),
+    nocase: ignoreCase,
+  })
 }
 
-export function toStringArray(value: readonly string[] | string | undefined): string[] {
-  if (Array.isArray(value)) {
-    return [...value]
-  }
+/** Streams regular files in alphabetical order, pruning ignored dirs and skipping symlinks. */
+export async function* walkFiles(root: string, options: WalkFilesOptions = {}): AsyncGenerator<string> {
+  const walkRoot = resolve(root)
+  const matcher = options.matcher ?? createIgnoreMatcher(options.cwd ?? walkRoot, options)
+  const pending = [walkRoot]
 
-  return typeof value === 'string'
-    ? [value]
-    : []
-}
+  while (pending.length > 0) {
+    const dir = pending.pop()!
+    const entries: Array<{ isDir: boolean, isFile: boolean, name: string }> = []
 
-function assertRelativePatterns(patterns: readonly string[] | string | undefined): string | string[] {
-  if (patterns === undefined) {
-    return '**/*'
-  }
-
-  const list = toStringArray(patterns)
-  for (const pattern of list) {
-    const normalized = pattern.startsWith('!')
-      ? pattern.slice(1)
-      : pattern
-
-    if (
-      isAbsolute(normalized)
-      || normalized.startsWith('/')
-      || normalized.startsWith('\\')
-      || windowsDrivePrefix.test(normalized)
-      || parentTraversalSegment.test(normalized)
-    ) {
-      throw new Error(`Glob pattern "${pattern}" must stay within the project root; use a relative pattern without ".." segments.`)
+    try {
+      for await (const entry of await opendir(dir, { bufferSize: directoryBufferSize })) {
+        if (!entry.isSymbolicLink() && (entry.isDirectory() || entry.isFile())) {
+          entries.push({
+            isDir: entry.isDirectory(),
+            isFile: entry.isFile(),
+            name: entry.name,
+          })
+        }
+      }
     }
-  }
+    catch {
+      continue
+    }
 
-  return typeof patterns === 'string'
-    ? patterns
-    : list
+    entries.sort((a, b) => a.name.localeCompare(b.name))
+    const subdirs: string[] = []
+
+    for (const entry of entries) {
+      const fullPath = resolve(dir, entry.name)
+      if (entry.isDir) {
+        if (!await matcher.isIgnoredDirectory(fullPath))
+          subdirs.push(fullPath)
+      }
+      else if (entry.isFile && !await matcher.isIgnoredFile(fullPath)) {
+        yield fullPath
+      }
+    }
+
+    for (let i = subdirs.length - 1; i >= 0; i--)
+      pending.push(subdirs[i])
+  }
 }

@@ -120,6 +120,8 @@ async function buildRepoIndex(ctx: RuleContext, options: RepoIndexOptions): Prom
   }
 
   const paths = await listFiles(options.cwd, {
+    extraIgnore: ctx.ignore?.patterns,
+    gitignore: ctx.ignore?.gitignore,
     ignore: [
       ...DEFAULT_IGNORE_PATTERNS,
       ...options.ignores,

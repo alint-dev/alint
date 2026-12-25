@@ -1,6 +1,6 @@
 import type { AgentAdapter } from '../../agent/types'
 import type { SetupConfig } from '../../config/types'
-import type { RuleContext } from '../../dsl/types'
+import type { RuleContext, RuleIgnoreConfig } from '../../dsl/types'
 import type { ModelRequirement, ResolvedModel } from '../../models/types'
 import type { PreparedRule } from '../preparation'
 import type { SourceRuntime } from '../source/types'
@@ -20,6 +20,7 @@ export function createRuleRuntimes(options: {
   cwd: string
   effectiveAgent: AgentAdapter | undefined
   effectiveSettings: Record<string, unknown>
+  ignore?: RuleIgnoreConfig
   progress?: ProgressReporter
   rules: readonly PreparedRule[]
   runOptions: RunOptions
@@ -62,6 +63,9 @@ export function createRuleRuntimes(options: {
       agent,
       cwd: options.cwd,
       id: enabledRule.id,
+      ...(options.ignore !== undefined
+        ? { ignore: options.ignore }
+        : {}),
       localId: enabledRule.localId,
       logger: {
         debug: () => {},

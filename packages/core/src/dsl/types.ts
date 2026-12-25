@@ -164,6 +164,7 @@ export interface RuleContext<
   agent?: AgentAdapter
   cwd: string
   id: string
+  ignore?: RuleIgnoreConfig
   localId: string
   logger: {
     debug: (...args: unknown[]) => void
@@ -207,6 +208,11 @@ export interface RuleDefinition<
 }
 
 export type RuleHandlers = RuleSpecializedHandlers | RuleWithHandler
+
+export interface RuleIgnoreConfig {
+  gitignore?: boolean
+  patterns: readonly string[]
+}
 
 export interface RuleInferenceUsageRecord {
   filePath?: string

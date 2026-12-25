@@ -5,6 +5,7 @@ export {
   resolveConfigForDirectory,
   resolveConfigForFile,
   resolveConfigForProject,
+  resolveIgnoreConfig,
 } from './config/config-array'
 export type { EffectiveAlintConfig, ResolveConfigResult } from './config/config-array'
 export {
@@ -121,6 +122,7 @@ export type {
   RuleContext,
   RuleDefinition,
   RuleHandlers,
+  RuleIgnoreConfig,
   RuleInferenceUsageRecord,
   RuleRegistry,
   RuleSeverity,

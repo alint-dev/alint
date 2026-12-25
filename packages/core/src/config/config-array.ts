@@ -4,6 +4,7 @@ import type {
   AlintConfigItem,
   PluginDefinition,
   RuleConfigEntry,
+  RuleIgnoreConfig,
 } from '../dsl/types'
 
 import { minimatch } from 'minimatch'
@@ -101,6 +102,38 @@ export function resolveConfigForProject(
   options: ResolveConfigOptions,
 ): ResolveConfigResult {
   return resolveConfig(projectPath, input, options, 'project')
+}
+
+export function resolveIgnoreConfig(input: AlintConfig): RuleIgnoreConfig {
+  let gitignore: boolean | undefined
+  const patterns: string[] = []
+  const seen = new Set<string>()
+
+  for (const item of expandConfig(input)) {
+    if (item.ignore?.gitignore !== undefined) {
+      gitignore = item.ignore.gitignore
+    }
+
+    if (!isIgnoreOnlyItem(item)) {
+      continue
+    }
+
+    for (const pattern of item.ignores) {
+      if (seen.has(pattern)) {
+        continue
+      }
+
+      seen.add(pattern)
+      patterns.push(pattern)
+    }
+  }
+
+  return {
+    ...(gitignore !== undefined
+      ? { gitignore }
+      : {}),
+    patterns,
+  }
 }
 
 function createEmptyConfig(): EffectiveAlintConfig {
@@ -232,6 +265,12 @@ function isGlobalIgnoreItem(item: AlintConfigItem): boolean {
   const keys = Object.keys(item).filter(key => item[key as keyof AlintConfigItem] !== undefined)
 
   return item.ignores !== undefined && keys.every(key => key === 'ignores' || key === 'name')
+}
+
+function isIgnoreOnlyItem(item: AlintConfigItem): item is AlintConfigItem & { ignores: readonly string[] } {
+  const keys = Object.keys(item).filter(key => item[key as keyof AlintConfigItem] !== undefined)
+
+  return item.ignores !== undefined && keys.every(key => key === 'ignore' || key === 'ignores' || key === 'name')
 }
 
 function isPatternList(pattern: readonly string[] | string): pattern is readonly string[] {

@@ -54,7 +54,10 @@ export function createBasicCodingAgentRule(rule: DeclarativeRuleDefinition): Rul
           outputLanguage: ctx.outputLanguage,
           sourceText: file.text,
           targetFilePath: target.file.path,
-          tools: createTools(ctx.cwd),
+          tools: createTools(ctx.cwd, {
+            extraIgnore: ctx.ignore?.patterns,
+            gitignore: ctx.ignore?.gitignore,
+          }),
         })
 
         if (result.usage) {

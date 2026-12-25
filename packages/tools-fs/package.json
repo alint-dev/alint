@@ -31,9 +31,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "tinyglobby": "catalog:"
-  },
-  "devDependencies": {
-    "@alint-js/core": "workspace:*"
+    "@alint-js/core": "workspace:*",
+    "gitignore-fs": "catalog:",
+    "minimatch": "catalog:",
+    "pathe": "catalog:",
+    "valibot": "catalog:"
   }
 }
