@@ -15,6 +15,11 @@ An Apeira runner makes one model call per invocation. `runSteps()` is the tool l
 it: it runs the requested tools, feeds their output into the next call, and stops when the model
 stops calling tools, after `maxSteps` calls, or once an `until()` predicate holds.
 
+`runSteps()` passes `context.abortSignal` to the runner and tool executor. It checks for
+cancellation after each model response and tool batch, then rejects with the abort reason
+if cancelled. It waits for the current tool batch to settle, so a tool that ignores the signal
+can delay cancellation indefinitely.
+
 ## How to use
 
 ```ts

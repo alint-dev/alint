@@ -46,6 +46,7 @@ export async function runSteps(
       input: [...input],
       stepNumber,
     })
+    context.abortSignal?.throwIfAborted()
     input.push(...result.output)
     if (result.usage != null)
       usage = computeTotalUsage(usage, result.usage)
@@ -70,6 +71,8 @@ export async function runSteps(
         ? toolOutput
         : JSON.stringify(toolOutput),
     })))
+
+    context.abortSignal?.throwIfAborted()
 
     for (const toolResult of toolResults) {
       input.push({
