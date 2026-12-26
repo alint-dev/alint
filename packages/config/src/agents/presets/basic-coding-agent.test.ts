@@ -1,7 +1,14 @@
+import type { RequestListener } from 'node:http'
+import type { AddressInfo } from 'node:net'
+
 import type { ResolvedModel } from '@alint-js/core'
 import type { Runner, RunnerContext, RunnerResult, Usage } from 'apeira'
 
-import { describe, expect, it } from 'vitest'
+import { createServer } from 'node:http'
+import { json } from 'node:stream/consumers'
+
+import { runAlint } from '@alint-js/core'
+import { describe, expect, it, onTestFinished } from 'vitest'
 
 import { createBasicCodingAgentRule, createCodingAgent } from './basic-coding-agent'
 
@@ -41,6 +48,51 @@ function callTool(name: string, id: string, args: unknown, usage?: Usage): Runne
     ],
     usage,
   }
+}
+
+async function runCodingRule(handler: RequestListener, signal?: AbortSignal) {
+  const server = createServer(handler)
+  onTestFinished(() => {
+    server.close()
+    server.closeAllConnections()
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  const review = createBasicCodingAgentRule({
+    builtInAgent: 'basic-coding-agent',
+    excludeFiles: [],
+    filePath: 'rule.alint.toml',
+    instruction: 'Review the file.',
+    name: 'review',
+  })
+
+  const demo = {
+    rules: { review },
+  }
+  const provider = {
+    endpoint: `http://127.0.0.1:${port}/v1`,
+    id: 'local',
+    models: [
+      { id: 'default' },
+    ],
+    type: 'openai-compatible' as const,
+  }
+
+  return runAlint({
+    config: [
+      {
+        language: 'plaintext',
+        plugins: { demo },
+        rules: { 'demo/review': 'warn' },
+      },
+    ],
+    files: [import.meta.filename],
+    setupConfig: {
+      providers: [provider],
+      version: 1,
+    },
+    signal,
+  })
 }
 
 describe('basic-coding-agent declarative preset', () => {
@@ -182,5 +234,37 @@ describe('basic-coding-agent declarative preset', () => {
       targetFilePath: '/repo/src/main.ts',
       tools: [],
     })).rejects.toThrow('basic-coding-agent stopped without calling report_findings')
+  })
+  it('requests and records the final usage chunk of a streamed report', async () => {
+    const result = await runCodingRule(async (request, response) => {
+      const body = await json(request) as { stream_options?: { include_usage?: boolean } }
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      const report = {
+        function: { arguments: '{"findings":[]}', name: 'report_findings' },
+        id: 'report',
+        index: 0,
+        type: 'function',
+      }
+      const delta = {
+        tool_calls: [report],
+      }
+      const choices = [
+        { delta, finish_reason: 'tool_calls', index: 0 },
+      ]
+      response.write(`data: ${JSON.stringify({ choices })}\n\n`)
+      if (body.stream_options?.include_usage === true) {
+        const usage = { completion_tokens: 5, prompt_tokens: 11, total_tokens: 16 }
+        response.write(`data: ${JSON.stringify({ choices: [], usage })}\n\n`)
+      }
+      response.end('data: [DONE]\n\n')
+    })
+
+    expect(result.usage.records).toHaveLength(1)
+    expect(result.usage.records[0]).toMatchObject({
+      inputTokens: 11,
+      outputTokens: 5,
+      ruleId: 'demo/review',
+      totalTokens: 16,
+    })
   })
 })

@@ -94,6 +94,7 @@ export function createCodingAgent(
     headers: model.provider.headers,
     model: model.id,
     parallelToolCalls: false,
+    streamOptions: { includeUsage: true },
     toolChoice: 'required',
   }),
 ) {
