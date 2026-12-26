@@ -91,12 +91,28 @@ describe('runSteps', () => {
     expect(result.output.at(-1)).toEqual({ content: 'done', role: 'assistant', type: 'message' })
   })
 
+  it('preserves cancellation when a runner returns a final answer after abort', async () => {
+    const controller = new AbortController()
+    const reason = new Error('cancelled during inference')
+    const run = runSteps(async () => {
+      controller.abort(reason)
+      return answer('done')
+    }, {
+      ...context(),
+      abortSignal: controller.signal,
+    }, { maxSteps: 1 })
+
+    await expect(run).rejects.toBe(reason)
+  })
+
   it('propagates cancellation during a tool call before requesting another step', async () => {
     const controller = new AbortController()
     const reason = new Error('cancelled during tool execution')
+    let toolSignal: AbortSignal | undefined
     const tool = rawTool({
       description: 'Cancel the run',
-      execute: () => {
+      execute: (_, options) => {
+        toolSignal = options.abortSignal
         controller.abort(reason)
         return 'done'
       },
@@ -113,6 +129,7 @@ describe('runSteps', () => {
     }, { maxSteps: 2 })
 
     await expect(run).rejects.toBe(reason)
+    expect(toolSignal).toBe(controller.signal)
     expect(calls).toBe(1)
   })
 

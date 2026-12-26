@@ -46,6 +46,7 @@ export async function runSteps(
       input: [...input],
       stepNumber,
     })
+    context.abortSignal?.throwIfAborted()
     input.push(...result.output)
     if (result.usage != null)
       usage = computeTotalUsage(usage, result.usage)
