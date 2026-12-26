@@ -7,7 +7,7 @@ import type { Runner, RunnerContext, RunnerResult, Usage } from 'apeira'
 import { createServer } from 'node:http'
 import { json } from 'node:stream/consumers'
 
-import { runAlint } from '@alint-js/core'
+import { AlintAbortError, runAlint } from '@alint-js/core'
 import { describe, expect, it, onTestFinished } from 'vitest'
 
 import { createBasicCodingAgentRule, createCodingAgent } from './basic-coding-agent'
@@ -266,5 +266,17 @@ describe('basic-coding-agent declarative preset', () => {
       ruleId: 'demo/review',
       totalTokens: 16,
     })
+  })
+  it('closes the outstanding model request when the run is cancelled', async () => {
+    const controller = new AbortController()
+    const closed = Promise.withResolvers<void>()
+    const run = runCodingRule((request, response) => {
+      response.on('close', () => closed.resolve())
+      request.resume()
+      controller.abort()
+    }, controller.signal)
+
+    await expect(run).rejects.toBeInstanceOf(AlintAbortError)
+    await closed.promise
   })
 })

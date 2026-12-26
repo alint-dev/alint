@@ -1,7 +1,7 @@
 import type { AgentInput, RunnerContext, RunnerResult } from 'apeira'
 
 import { rawTool, user } from 'apeira'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { runSteps } from './steps'
 
@@ -35,8 +35,9 @@ function callTool(name: string, id: string, args = '{}'): RunnerResult {
   }
 }
 
-function context(tools: RunnerContext['tools'] = []): Omit<RunnerContext, 'stepNumber'> {
+function context(tools: RunnerContext['tools'] = [], abortSignal?: AbortSignal): Omit<RunnerContext, 'stepNumber'> {
   return {
+    abortSignal,
     channel: {
       emit: () => {},
       subscribe: () => () => {},
@@ -89,6 +90,39 @@ describe('runSteps', () => {
     expect(seen).toHaveLength(2)
     expect(seen[1].at(-1)).toEqual({ call_id: 'call-1', output: 'echoed', type: 'function_call_output' })
     expect(result.output.at(-1)).toEqual({ content: 'done', role: 'assistant', type: 'message' })
+  })
+
+  it('preserves cancellation when a runner returns a final answer after abort', async () => {
+    const controller = new AbortController()
+    const reason = new Error('cancelled during inference')
+    const run = runSteps(async () => {
+      controller.abort(reason)
+      return answer('done')
+    }, context([], controller.signal), { maxSteps: 1 })
+
+    await expect(run).rejects.toBe(reason)
+  })
+
+  it('propagates cancellation during a tool call before requesting another step', async () => {
+    const controller = new AbortController()
+    const reason = new Error('cancelled during tool execution')
+    let toolSignal: AbortSignal | undefined
+    const tool = rawTool({
+      description: 'Cancel the run',
+      execute: (_, options) => {
+        toolSignal = options.abortSignal
+        controller.abort(reason)
+        return 'done'
+      },
+      name: 'cancel',
+      parameters: { properties: {}, type: 'object' },
+    })
+    const runner = vi.fn(async () => callTool('cancel', 'call-1'))
+    const run = runSteps(runner, context([tool], controller.signal), { maxSteps: 2 })
+
+    await expect(run).rejects.toBe(reason)
+    expect(toolSignal).toBe(controller.signal)
+    expect(runner).toHaveBeenCalledOnce()
   })
 
   it('stops after maxSteps model calls even when the model keeps calling tools', async () => {
