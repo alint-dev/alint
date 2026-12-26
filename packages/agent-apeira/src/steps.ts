@@ -71,6 +71,8 @@ export async function runSteps(
         : JSON.stringify(toolOutput),
     })))
 
+    context.abortSignal?.throwIfAborted()
+
     for (const toolResult of toolResults) {
       input.push({
         call_id: toolResult.completionToolCall.toolCallId,

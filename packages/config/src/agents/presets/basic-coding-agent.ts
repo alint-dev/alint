@@ -20,6 +20,7 @@ interface CodingAgentRunOptions {
   cwd: string
   instruction: string
   outputLanguage?: string
+  signal?: AbortSignal
   sourceText: string
   targetFilePath: string
   tools: AgentTool[]
@@ -52,6 +53,7 @@ export function createBasicCodingAgentRule(rule: DeclarativeRuleDefinition): Rul
           cwd: ctx.cwd,
           instruction: rule.instruction,
           outputLanguage: ctx.outputLanguage,
+          signal: ctx.signal,
           sourceText: file.text,
           targetFilePath: target.file.path,
           tools: createTools(ctx.cwd, {
@@ -129,6 +131,7 @@ export function createCodingAgent(
       tools.push(reportFindingsTool)
 
       const result = await runSteps(runner, {
+        abortSignal: options.signal,
         channel: {
           emit: () => {},
           subscribe: () => () => {},

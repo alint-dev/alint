@@ -91,6 +91,31 @@ describe('runSteps', () => {
     expect(result.output.at(-1)).toEqual({ content: 'done', role: 'assistant', type: 'message' })
   })
 
+  it('propagates cancellation during a tool call before requesting another step', async () => {
+    const controller = new AbortController()
+    const reason = new Error('cancelled during tool execution')
+    const tool = rawTool({
+      description: 'Cancel the run',
+      execute: () => {
+        controller.abort(reason)
+        return 'done'
+      },
+      name: 'cancel',
+      parameters: { properties: {}, type: 'object' },
+    })
+    let calls = 0
+    const run = runSteps(async () => {
+      calls += 1
+      return callTool('cancel', 'call-1')
+    }, {
+      ...context([tool]),
+      abortSignal: controller.signal,
+    }, { maxSteps: 2 })
+
+    await expect(run).rejects.toBe(reason)
+    expect(calls).toBe(1)
+  })
+
   it('stops after maxSteps model calls even when the model keeps calling tools', async () => {
     const toolInputs: unknown[] = []
     let calls = 0
