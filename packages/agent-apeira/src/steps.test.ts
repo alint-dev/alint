@@ -1,7 +1,7 @@
 import type { AgentInput, RunnerContext, RunnerResult } from 'apeira'
 
 import { rawTool, user } from 'apeira'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { runSteps } from './steps'
 
@@ -35,8 +35,9 @@ function callTool(name: string, id: string, args = '{}'): RunnerResult {
   }
 }
 
-function context(tools: RunnerContext['tools'] = []): Omit<RunnerContext, 'stepNumber'> {
+function context(tools: RunnerContext['tools'] = [], abortSignal?: AbortSignal): Omit<RunnerContext, 'stepNumber'> {
   return {
+    abortSignal,
     channel: {
       emit: () => {},
       subscribe: () => () => {},
@@ -97,10 +98,7 @@ describe('runSteps', () => {
     const run = runSteps(async () => {
       controller.abort(reason)
       return answer('done')
-    }, {
-      ...context(),
-      abortSignal: controller.signal,
-    }, { maxSteps: 1 })
+    }, context([], controller.signal), { maxSteps: 1 })
 
     await expect(run).rejects.toBe(reason)
   })
@@ -119,18 +117,12 @@ describe('runSteps', () => {
       name: 'cancel',
       parameters: { properties: {}, type: 'object' },
     })
-    let calls = 0
-    const run = runSteps(async () => {
-      calls += 1
-      return callTool('cancel', 'call-1')
-    }, {
-      ...context([tool]),
-      abortSignal: controller.signal,
-    }, { maxSteps: 2 })
+    const runner = vi.fn(async () => callTool('cancel', 'call-1'))
+    const run = runSteps(runner, context([tool], controller.signal), { maxSteps: 2 })
 
     await expect(run).rejects.toBe(reason)
     expect(toolSignal).toBe(controller.signal)
-    expect(calls).toBe(1)
+    expect(runner).toHaveBeenCalledOnce()
   })
 
   it('stops after maxSteps model calls even when the model keeps calling tools', async () => {

@@ -24,33 +24,29 @@ export async function runCodingRule(handler: RequestListener, signal?: AbortSign
     name: 'review',
   })
 
+  const demo = {
+    rules: { review },
+  }
+  const provider = {
+    endpoint: `http://127.0.0.1:${port}/v1`,
+    id: 'local',
+    models: [
+      { id: 'default' },
+    ],
+    type: 'openai-compatible' as const,
+  }
+
   return runAlint({
     config: [
       {
         language: 'plaintext',
-        plugins: {
-          demo: {
-            rules: { review },
-          },
-        },
+        plugins: { demo },
         rules: { 'demo/review': 'warn' },
       },
     ],
     files: [import.meta.filename],
     setupConfig: {
-      providers: [
-        {
-          endpoint: `http://127.0.0.1:${port}/v1`,
-          id: 'local',
-          models: [
-            {
-              aliases: ['default'],
-              id: 'test',
-            },
-          ],
-          type: 'openai-compatible',
-        },
-      ],
+      providers: [provider],
       version: 1,
     },
     signal,
