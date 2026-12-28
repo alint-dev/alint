@@ -4,6 +4,7 @@ import type { ModelOption, ProviderEditorPromptPort, ProviderEditorPromptResult 
 
 import { describe, expect, it, vi } from 'vitest'
 
+import { findProviderSetupSource } from '../../provider-registry'
 import { runProviderEditor } from './index'
 
 const io = {
@@ -367,6 +368,34 @@ describe('runProviderEditor', () => {
 
     expect(promptPort.probe).not.toHaveBeenCalled()
     expect(promptPort.manualModels).toHaveBeenCalledOnce()
+  })
+
+  it('starts a new provider with the default headers of its setup source', async () => {
+    const promptPort = createPromptPort({
+      endpoint: vi.fn(async initialValue => submitted(initialValue ?? '')),
+      headerInput: vi.fn(async () => submitted('Authorization=Bearer secret')),
+      probe: vi.fn(async () => ['google/gemini-3.5-flash']),
+    })
+
+    const result = await runProviderEditor({
+      config: { providers: [], version: 1 },
+      io,
+      mode: 'create',
+      source: findProviderSetupSource('trustedRouter')!,
+    }, promptPort)
+
+    expect(promptPort.retainedHeaders).toHaveBeenCalledWith(['X-Title'], ['X-Title'])
+    expect(result).toMatchObject({
+      provider: {
+        endpoint: 'https://api.trustedrouter.com/v1',
+        headers: {
+          'Authorization': 'Bearer secret',
+          'X-Title': 'alint',
+        },
+        id: 'trustedrouter',
+      },
+      status: 'confirmed',
+    })
   })
 
   it('derives the create provider id and offers scoped-config defaults from a provisional config', async () => {

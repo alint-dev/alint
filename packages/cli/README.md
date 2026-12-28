@@ -138,6 +138,23 @@ alint setup -N \
 </details>
 
 <details>
+<summary>TrustedRouter</summary>
+
+Create a key in the [TrustedRouter console](https://trustedrouter.com/console/api-keys?utm_source=alint). Any text model from its [public model list](https://api.trustedrouter.com/v1/models?output_modalities=text) works as `--provider-model`.
+
+```bash
+export TRUSTEDROUTER_API_KEY="sk-..."
+
+alint setup -N \
+  --provider-endpoint https://api.trustedrouter.com/v1 \
+  --provider-header "Authorization=Bearer $TRUSTEDROUTER_API_KEY" \
+  --provider-header "X-Title=alint" \
+  --provider-model google/gemini-3.5-flash
+```
+
+</details>
+
+<details>
 <summary>OpenAI</summary>
 
 ```bash

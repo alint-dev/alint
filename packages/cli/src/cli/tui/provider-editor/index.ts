@@ -67,7 +67,10 @@ export async function runProviderEditor(
   const existingProvider = input.mode === 'update'
     ? input.existingProvider
     : undefined
-  const configuredHeaders = { ...existingProvider?.headers }
+  const startingHeaders = input.mode === 'create'
+    ? input.source.defaultHeaders
+    : existingProvider?.headers
+  const configuredHeaders = { ...startingHeaders }
   const initialHeaders = applyHeaderSelection(
     configuredHeaders,
     Object.keys(configuredHeaders),
