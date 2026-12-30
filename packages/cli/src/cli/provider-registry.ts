@@ -48,11 +48,15 @@ export interface ModelBenchmarkProgressFrameRow {
 export interface OpenAICompatibleProviderSetupSource {
   benchmarkConcurrency: number
   defaultEndpoint?: string
+  /** Headers a new provider starts with. The header prompts can drop or replace them. */
+  defaultHeaders?: Record<string, string>
   defaultProviderId?: string
   kind: 'openai-compatible'
   label: string
   probeModels: boolean
-  value: 'cerebras' | 'cliProxyApi' | 'custom' | 'groq' | 'manual' | 'ollama' | 'openrouter'
+  /** Model list that needs no credentials, read in place of `<endpoint>/models`. */
+  publicModelsUrl?: string
+  value: 'cerebras' | 'cliProxyApi' | 'custom' | 'groq' | 'manual' | 'ollama' | 'openrouter' | 'trustedRouter'
 }
 
 export type ProviderSetupSource = AcpProviderSetupSource | OpenAICompatibleProviderSetupSource
@@ -93,6 +97,19 @@ export const providerSetupSources: ProviderSetupSource[] = [
     label: 'OpenRouter',
     probeModels: true,
     value: 'openrouter',
+  },
+  {
+    benchmarkConcurrency: 20,
+    defaultEndpoint: 'https://api.trustedrouter.com/v1',
+    defaultHeaders: { 'X-Title': 'alint' },
+    defaultProviderId: 'trustedrouter',
+    kind: 'openai-compatible',
+    label: 'TrustedRouter',
+    probeModels: true,
+    // The plain list also has image, audio, and video models, which cannot lint
+    // and would all start selected in the model prompt.
+    publicModelsUrl: 'https://api.trustedrouter.com/v1/models?output_modalities=text',
+    value: 'trustedRouter',
   },
   {
     benchmarkConcurrency: 2,
@@ -546,10 +563,16 @@ export function parseHeaderList(headers: string[]): Record<string, string> | und
 }
 
 export async function probeModels(endpoint: string, headers: Record<string, string> = {}): Promise<string[]> {
-  const response = await fetch(buildModelsUrl(endpoint), { headers })
+  const publicModelsUrl = findProviderSetupSourceByEndpoint(endpoint)?.publicModelsUrl
+  const modelsUrl = publicModelsUrl ?? buildModelsUrl(endpoint)
+  // Configured headers carry the API key, so a public list is read without them.
+  const requestHeaders = publicModelsUrl === undefined
+    ? headers
+    : {}
+  const response = await fetch(modelsUrl, { headers: requestHeaders })
 
   if (!response.ok) {
-    throw new Error(`GET ${buildModelsUrl(endpoint)} returned ${response.status}.`)
+    throw new Error(`GET ${modelsUrl} returned ${response.status}.`)
   }
 
   const body: unknown = await response.json()

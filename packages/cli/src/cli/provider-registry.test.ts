@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { formatAmbiguousModels, formatModelBenchmarkList, formatModelBenchmarkProgressList, formatModelShow, probeModels, resolveProviderBenchmarkConcurrency } from './provider-registry'
 
@@ -38,6 +38,45 @@ async function withJsonServer<T>(body: unknown, run: (endpoint: string) => Promi
 }
 
 describe('probeModels', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('reads the public TrustedRouter text-model list without the configured headers', async () => {
+    const fetchModels = vi.fn(async (_url: string, _init: RequestInit) => Response.json({
+      data: [
+        { id: 'google/gemini-3.5-flash' },
+        { id: 'trustedrouter/auto' },
+      ],
+    }))
+    vi.stubGlobal('fetch', fetchModels)
+
+    const models = await probeModels('https://api.trustedrouter.com/v1', {
+      'Authorization': 'Bearer secret',
+      'X-Title': 'alint',
+    })
+
+    expect(models).toEqual(['google/gemini-3.5-flash', 'trustedrouter/auto'])
+    expect(fetchModels).toHaveBeenCalledExactlyOnceWith(
+      'https://api.trustedrouter.com/v1/models?output_modalities=text',
+      { headers: {} },
+    )
+  })
+
+  it('sends the configured headers to a provider without a public list', async () => {
+    const fetchModels = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ data: [] }))
+    vi.stubGlobal('fetch', fetchModels)
+
+    await probeModels('https://openrouter.ai/api/v1', { Authorization: 'Bearer secret' })
+
+    expect(fetchModels).toHaveBeenCalledExactlyOnceWith(
+      'https://openrouter.ai/api/v1/models',
+      {
+        headers: { Authorization: 'Bearer secret' },
+      },
+    )
+  })
+
   it.each([
     { body: null, label: 'null' },
     { body: [], label: 'an array body' },

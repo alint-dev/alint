@@ -419,6 +419,7 @@ describe('createProviderId', () => {
     expect(createProviderId('http://localhost:11434/v1', new Set())).toBe('ollama')
     expect(createProviderId('https://api.cerebras.ai/v1', new Set())).toBe('cerebras')
     expect(createProviderId('https://api.groq.com/openai/v1', new Set())).toBe('groq')
+    expect(createProviderId('https://api.trustedrouter.com/v1', new Set())).toBe('trustedrouter')
   })
 })
 
@@ -515,6 +516,17 @@ describe('interactive setup navigation', () => {
       label: 'OpenRouter',
       probeModels: true,
       value: 'openrouter',
+    })
+    expect(providerSetupSources).toContainEqual({
+      benchmarkConcurrency: 20,
+      defaultEndpoint: 'https://api.trustedrouter.com/v1',
+      defaultHeaders: { 'X-Title': 'alint' },
+      defaultProviderId: 'trustedrouter',
+      kind: 'openai-compatible',
+      label: 'TrustedRouter',
+      probeModels: true,
+      publicModelsUrl: 'https://api.trustedrouter.com/v1/models?output_modalities=text',
+      value: 'trustedRouter',
     })
   })
 
