@@ -63,6 +63,26 @@ describe('probeModels', () => {
     )
   })
 
+  it('keeps only the text models of AI API (aiapi.network)', async () => {
+    const fetchModels = vi.fn(async (_url: string, _init: RequestInit) => Response.json({
+      data: [
+        { id: 'deepseek-v4.1-flash', type: 'text' },
+        { id: 'text-embedding-3-small', type: 'embeddings' },
+      ],
+    }))
+    vi.stubGlobal('fetch', fetchModels)
+
+    const models = await probeModels('https://api.aiapi.network/v1', { Authorization: 'Bearer secret' })
+
+    expect(models).toEqual(['deepseek-v4.1-flash'])
+    expect(fetchModels).toHaveBeenCalledExactlyOnceWith(
+      'https://api.aiapi.network/v1/models',
+      {
+        headers: { Authorization: 'Bearer secret' },
+      },
+    )
+  })
+
   it('sends the configured headers to a provider without a public list', async () => {
     const fetchModels = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ data: [] }))
     vi.stubGlobal('fetch', fetchModels)

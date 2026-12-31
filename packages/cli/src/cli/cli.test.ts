@@ -420,6 +420,7 @@ describe('createProviderId', () => {
     expect(createProviderId('https://api.cerebras.ai/v1', new Set())).toBe('cerebras')
     expect(createProviderId('https://api.groq.com/openai/v1', new Set())).toBe('groq')
     expect(createProviderId('https://api.trustedrouter.com/v1', new Set())).toBe('trustedrouter')
+    expect(createProviderId('https://api.aiapi.network/v1', new Set())).toBe('aiapi-network')
   })
 })
 
@@ -527,6 +528,16 @@ describe('interactive setup navigation', () => {
       probeModels: true,
       publicModelsUrl: 'https://api.trustedrouter.com/v1/models?output_modalities=text',
       value: 'trustedRouter',
+    })
+    expect(providerSetupSources).toContainEqual({
+      benchmarkConcurrency: 2,
+      defaultEndpoint: 'https://api.aiapi.network/v1',
+      defaultProviderId: 'aiapi-network',
+      kind: 'openai-compatible',
+      label: 'AI API (aiapi.network)',
+      modelType: 'text',
+      probeModels: true,
+      value: 'aiapiNetwork',
     })
   })
 
