@@ -1,4 +1,6 @@
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import process from 'node:process'
+
+import { chmod, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -216,6 +218,28 @@ describe('git discovery', () => {
     expect(changes.changedLines.has('dir-link')).toBe(false)
     expect(changes.changedLines.has('nested-repo')).toBe(false)
     expect(changes.changedLines.has('nested-repo/')).toBe(false)
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('skips unreadable permission-denied untracked files', async () => {
+    const cwd = await createRepository()
+    const lockedPath = join(cwd, 'locked.ts')
+    await writeFile(lockedPath, 'secret\n', 'utf8')
+    await writeFile(join(cwd, 'readable.ts'), 'ok\n', 'utf8')
+    await chmod(lockedPath, 0o000)
+
+    try {
+      const changes = await findDirtyChanges(cwd)
+
+      expect(changes.files).toContain('readable.ts')
+      expect(changes.changedLines.get('readable.ts')).toEqual([
+        { endLine: 1, startLine: 1 },
+      ])
+      expect(changes.files).not.toContain('locked.ts')
+      expect(changes.changedLines.has('locked.ts')).toBe(false)
+    }
+    finally {
+      await chmod(lockedPath, 0o644)
+    }
   })
 
   it('collects staged and untracked changes on an unborn HEAD before the first commit', async () => {

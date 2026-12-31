@@ -222,7 +222,7 @@ function parseNullSeparatedPaths(output: string): string[] {
   return output.split('\0').filter(path => path.length > 0)
 }
 
-// Broken/circular symlinks, symlinked directories, and untracked nested Git repositories cannot be read as source files.
+// Broken/circular symlinks, symlinked directories, untracked nested Git repositories, and permission-denied files cannot be read as source files.
 async function readUntrackedFileLineCount(path: string): Promise<number | undefined> {
   try {
     const stats = await stat(path)
@@ -240,10 +240,12 @@ async function readUntrackedFileLineCount(path: string): Promise<number | undefi
   }
   catch (error) {
     if (
-      isNodeErrorCode(error, 'EISDIR')
+      isNodeErrorCode(error, 'EACCES')
+      || isNodeErrorCode(error, 'EISDIR')
       || isNodeErrorCode(error, 'ELOOP')
       || isNodeErrorCode(error, 'ENOENT')
       || isNodeErrorCode(error, 'ENOTDIR')
+      || isNodeErrorCode(error, 'EPERM')
     ) {
       return undefined
     }
