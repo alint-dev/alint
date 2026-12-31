@@ -82,6 +82,18 @@ async function createTestIo(): Promise<TestIo> {
   return io
 }
 
+async function inspectConfig(io: TestIo, path: string): Promise<string> {
+  io.stdoutText = ''
+  expect(await executeCli([
+    'node',
+    'alint',
+    'config',
+    'inspect',
+    path,
+  ], io)).toBe(0)
+  return io.stdoutText
+}
+
 function statsDirOf(io: { env?: NodeJS.ProcessEnv }): string {
   return join(io.env?.XDG_CONFIG_HOME ?? '', 'alint', 'stats')
 }
@@ -1509,6 +1521,40 @@ export default [
     expect(io.stderrText).toBe('')
   })
 
+  // https://github.com/alint-dev/alint/issues/95
+  it.each([
+    ['generated.ts', 'true', 'yes'],
+    ['keep.ts', 'true', 'no'],
+    ['generated.ts', 'false', 'no'],
+    ['generated.ts', 'undefined', 'no'],
+  ])('inspects %s with ignore.gitignore set to %s (Issue #95)', async (path, gitignore, ignored) => {
+    const io = await createTestIo()
+    await writeFile(join(io.cwd, '.gitignore'), '*.ts\n!keep.ts\n')
+    await writeFile(join(io.cwd, path), '')
+    await writeFile(join(io.cwd, 'alint.config.ts'), `
+export default [{ name: 'source', ignore: { gitignore: ${gitignore} }, language: 'plaintext', rules: { check: 'warn' } }]
+`)
+
+    const output = await inspectConfig(io, path)
+    if (ignored === 'yes') {
+      expect(output).toBe(`file: ${path}\nignored: yes\nmatched:\nlanguage: <inferred>\nrules:\n`)
+    }
+    else {
+      expect(output).toContain('ignored: no\n')
+      expect(output).toContain('  - source\n')
+    }
+  })
+
+  // https://github.com/alint-dev/alint/issues/95
+  it('inspects a directory matched by a directory-only gitignore pattern (Issue #95)', async () => {
+    const io = await createTestIo()
+    await mkdir(join(io.cwd, 'generated'))
+    await writeFile(join(io.cwd, '.gitignore'), 'generated/\n')
+    await writeFile(join(io.cwd, 'alint.config.ts'), 'export default [{ ignore: { gitignore: true } }]')
+
+    expect(await inspectConfig(io, 'generated')).toBe('directory: generated\nignored: yes\nmatched:\nlanguage: <inferred>\nrules:\n')
+  })
+
   it('prints inferred language for config inspect when language is unset', async () => {
     const io = await createTestIo()
     await writeFile(join(io.cwd, 'alint.config.ts'), `
@@ -2615,8 +2661,27 @@ export default [
         'initial',
       ])
       await git(['worktree', 'add', '--detach', linked])
-      for (const cwd of [root, linked])
+      for (const cwd of [root, linked]) {
         await writeFile(join(cwd, 'ignored.ts'), 'export function ignored() {}\n')
+        io.cwd = cwd
+        expect(await inspectConfig(io, 'ignored.ts')).toContain('ignored: yes\n')
+        expect(await inspectConfig(io, 'demo.ts')).toContain('ignored: no\n')
+      }
+
+      io.cwd = root
+      io.stdoutText = ''
+      expect(await executeCli(['node', 'alint', '--dirty'], io)).toBe(0)
+      expect(io.stderrText).toBe('')
+      await git(['add', '-f', 'ignored.ts'])
+      for (const args of [
+        ['--dirty'],
+        ['--base', 'HEAD'],
+      ]) {
+        io.stderrText = ''
+        expect(await executeCli(['node', 'alint', ...args], io)).toBe(0)
+        expect(io.stderrText).toBe('Warning: 1 matched file was excluded by .gitignore; nothing to lint.\n')
+        expect(io.stdoutText).toBe('')
+      }
 
       const mainFile = await planned(root, 'demo.ts')
       const ignoredFile = await planned(root, 'ignored.ts')
@@ -2857,6 +2922,57 @@ export default [
     ])
   })
 
+  // https://github.com/alint-dev/alint/issues/95
+  it.each([
+    [
+      ['one.txt'],
+      '1 matched file was',
+    ],
+    [
+      ['*.txt'],
+      '2 matched files were all',
+    ],
+    [[], '2 matched files were all'],
+  ])('warns on stderr when .gitignore excludes every match for %j (Issue #95)', async (inputs, count) => {
+    const io = await createTestIo()
+    await writeFile(join(io.cwd, '.gitignore'), '*.txt\n')
+    await writeFile(join(io.cwd, 'one.txt'), '')
+    await writeFile(join(io.cwd, 'two.txt'), '')
+    await writeFile(join(io.cwd, 'alint.config.ts'), 'export default [{ ignore: { gitignore: true }, files: ["*.txt"] }]')
+
+    expect(await executeCli([
+      'node',
+      'alint',
+      ...inputs,
+      '--format',
+      'json',
+    ], io)).toBe(0)
+    expect(JSON.parse(io.stdoutText).diagnostics).toEqual([])
+    expect(io.stderrText).toBe(`Warning: ${count} excluded by .gitignore; nothing to lint.\n`)
+  })
+
+  // https://github.com/alint-dev/alint/issues/95
+  it('warns when .gitignore excludes all config-matched files even alongside unmatched inputs (Issue #95)', async () => {
+    const io = await createTestIo()
+    await writeFile(join(io.cwd, '.gitignore'), 'ignored.ts\nignored.log\n')
+    await writeFile(join(io.cwd, 'ignored.ts'), 'export const skip = 1\n')
+    await writeFile(join(io.cwd, 'ignored.log'), 'noise\n')
+    await writeFile(join(io.cwd, 'README.md'), '# docs\n')
+    await writeFile(join(io.cwd, 'alint.config.ts'), 'export default [{ ignore: { gitignore: true }, files: ["*.ts"] }]')
+
+    expect(await executeCli([
+      'node',
+      'alint',
+      'ignored.ts',
+      'ignored.log',
+      'README.md',
+      '--format',
+      'json',
+    ], io)).toBe(0)
+    expect(JSON.parse(io.stdoutText).diagnostics).toEqual([])
+    expect(io.stderrText).toBe('Warning: 1 matched file was excluded by .gitignore; nothing to lint.\n')
+  })
+
   it('skips gitignored positional files when gitignore filtering is enabled', async () => {
     const io = await createTestIo()
 
@@ -2907,6 +3023,7 @@ export default [
 
     const diagnostics = JSON.parse(io.stdoutText).diagnostics
 
+    expect(io.stderrText).toBe('')
     expect(exitCode).toBe(0)
     expect(diagnostics.map((diagnostic: { filePath: string }) => diagnostic.filePath)).toEqual([
       join(io.cwd, 'src/included.ts'),

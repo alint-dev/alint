@@ -7,6 +7,7 @@ import { resolveConfigForDirectory, resolveConfigForFile } from '@alint-js/core'
 import { resolve } from 'pathe'
 
 import { defineCommand } from '../command'
+import { createGitignoreFilter } from '../lint/discovery'
 
 export const inspect = defineCommand({
   action: (context, path: string, options: { config?: string }) =>
@@ -26,12 +27,20 @@ async function runConfigInspectCommand(
   const isDirectory = await stat(targetPath)
     .then(stats => stats.isDirectory())
     .catch(() => false)
+  const gitignored = await createGitignoreFilter(config)?.ignores(isDirectory
+    ? `${targetPath}/`
+    : targetPath)
+  // Global ignores have no matched items, language, or rules.
+  const activeConfig = gitignored
+    ? []
+    : config
   const result = isDirectory
-    ? resolveConfigForDirectory(targetPath, config, { cwd: io.cwd })
-    : resolveConfigForFile(targetPath, config, { cwd: io.cwd })
+    ? resolveConfigForDirectory(targetPath, activeConfig, { cwd: io.cwd })
+    : resolveConfigForFile(targetPath, activeConfig, { cwd: io.cwd })
 
+  const ignored = gitignored || result.ignored
   io.stdout.write(`${isDirectory ? 'directory' : 'file'}: ${path}\n`)
-  io.stdout.write(`ignored: ${result.ignored ? 'yes' : 'no'}\n`)
+  io.stdout.write(`ignored: ${ignored ? 'yes' : 'no'}\n`)
   io.stdout.write('matched:\n')
 
   for (const item of result.matched) {

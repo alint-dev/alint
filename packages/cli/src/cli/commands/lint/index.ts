@@ -2,7 +2,6 @@ import type { AlintConfig, RunResult } from '@alint-js/core'
 
 import type { ChangedLineRange } from '../../git'
 import type { ReporterName } from '../../reporters'
-import type { SessionTargetSelection } from '../../runtime/session'
 import type { CliIo, CliWritable } from '../../types'
 import type { LintTargets } from './discovery'
 import type { LintCommandOptions } from './options'
@@ -21,7 +20,7 @@ import { createCliProgressReporter } from '../../reporters/progress'
 import { createRunSession } from '../../runtime/session'
 import { defineCommand } from '../command'
 import { filterResultToChangedLines } from './changed-lines'
-import { findGitLintTargets, NoFilesFoundError } from './discovery'
+import { findGitLintTargets, findLintTargets, NoFilesFoundError } from './discovery'
 import { formatCancelledError, formatRunError } from './errors'
 import { executeLint } from './execution'
 import { resolveRuleFilter } from './rule-filter'
@@ -132,7 +131,8 @@ async function runLintCommand(
     }
 
     // Do not initialize model adapters when the repository has nothing to lint.
-    if (targets.files.length === 0) {
+    if (targets.files.length === 0 && targets.directories.length === 0) {
+      warnIfAllGitignored(targets, runIo)
       return 0
     }
   }
@@ -164,14 +164,12 @@ async function runLintCommand(
         cwd,
       }))
     }
-    const targetSelection: SessionTargetSelection = targets === undefined
-      ? { inputs: files }
-      : { targets }
     let result: RunResult
 
     try {
+      targets ??= await findLintTargets({ config: session.config, cwd, inputs: files })
+
       result = await executeLint({
-        ...targetSelection,
         cacheOnly: options.cacheOnly,
         io: runIo,
         modelOverride: options.model,
@@ -181,6 +179,7 @@ async function runLintCommand(
         runnerOptions: options,
         session,
         signal,
+        targets,
       })
     }
     catch (error) {
@@ -215,6 +214,10 @@ async function runLintCommand(
       progress?.dispose()
     }
 
+    if (result.execution.planned === 0) {
+      warnIfAllGitignored(targets, runIo)
+    }
+
     writeResult(result)
     return visibleResult(result).diagnostics.some(diagnostic => diagnostic.severity === 'error')
       ? 1
@@ -230,4 +233,15 @@ function shouldEnableProgress(options: LintCommandOptions, io: CliIo): boolean {
     return options.progress
 
   return options.format === 'stylish' && io.stderr.isTTY === true
+}
+
+function warnIfAllGitignored(targets: LintTargets, io: CliIo): void {
+  const count = targets.gitignoredFileCount ?? 0
+  if (count === 0)
+    return
+
+  const subject = count === 1
+    ? '1 matched file was'
+    : `${count} matched files were all`
+  io.stderr.write(`Warning: ${subject} excluded by .gitignore; nothing to lint.\n`)
 }
