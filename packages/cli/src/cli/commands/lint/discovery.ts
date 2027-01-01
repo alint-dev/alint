@@ -30,6 +30,7 @@ export interface FindFilesOptions {
 export interface LintTargets {
   directories: string[]
   files: string[]
+  gitignoredFileCount?: number
 }
 
 interface ResolveInputFilesOptions {
@@ -72,6 +73,12 @@ export class NoFilesFoundError extends Error {
   }
 }
 
+export function createGitignoreFilter(config: AlintConfig): Gitignore | undefined {
+  return shouldFilterGitignoredFiles(config)
+    ? new Gitignore()
+    : undefined
+}
+
 export async function findDirtyLintTargets(config: AlintConfig, cwd: string): Promise<DirtyLintTargets> {
   return findGitLintTargets(config, cwd)
 }
@@ -110,9 +117,7 @@ export async function findLintTargets(options: FindFilesOptions): Promise<LintTa
     globInputPaths = true,
     inputs,
   } = options
-  const gitignore = shouldFilterGitignoredFiles(config)
-    ? new Gitignore()
-    : undefined
+  const gitignore = createGitignoreFilter(config)
   const targets = await resolveInputFiles({
     config,
     cwd,
@@ -128,19 +133,41 @@ export async function findLintTargets(options: FindFilesOptions): Promise<LintTa
     return targets
   }
 
+  const hasFilePatterns = hasDiscoveryFilePatterns(config)
   const lintFiles: string[] = []
+  let gitignoredFileCount = 0
+  let hasMatchedLintFile = false
 
   for (const file of targets.files) {
-    if (await gitignore.ignores(resolve(cwd, file))) {
+    const absolutePath = resolve(cwd, file)
+    const relativePath = normalizeRelativePath(cwd, absolutePath)
+    const matchedConfig = shouldIncludeGlobCandidate(relativePath, config, {
+      cwd,
+      hasFilePatterns,
+    })
+
+    if (await gitignore.ignores(absolutePath)) {
+      if (matchedConfig) {
+        gitignoredFileCount += 1
+      }
       continue
+    }
+
+    if (matchedConfig) {
+      hasMatchedLintFile = true
     }
 
     lintFiles.push(file)
   }
 
+  // Only report gitignore exclusion when every config-matched file was filtered out;
+  // unmatched dirty/positional files (for example .alintcache or README.md) must not suppress the warning.
   return {
     directories: targets.directories,
     files: lintFiles,
+    gitignoredFileCount: hasMatchedLintFile
+      ? 0
+      : gitignoredFileCount,
   }
 }
 
