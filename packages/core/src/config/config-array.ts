@@ -114,7 +114,7 @@ export function resolveIgnoreConfig(input: AlintConfig): RuleIgnoreConfig {
       gitignore = item.ignore.gitignore
     }
 
-    if (!isIgnoreOnlyItem(item)) {
+    if (!isGlobalIgnoreItem(item)) {
       continue
     }
 
@@ -261,13 +261,7 @@ function isConfigArrayInput(input: AlintConfigInput): input is readonly AlintCon
   return Array.isArray(input)
 }
 
-function isGlobalIgnoreItem(item: AlintConfigItem): boolean {
-  const keys = Object.keys(item).filter(key => item[key as keyof AlintConfigItem] !== undefined)
-
-  return item.ignores !== undefined && keys.every(key => key === 'ignores' || key === 'name')
-}
-
-function isIgnoreOnlyItem(item: AlintConfigItem): item is AlintConfigItem & { ignores: readonly string[] } {
+function isGlobalIgnoreItem(item: AlintConfigItem): item is AlintConfigItem & { ignores: readonly string[] } {
   const keys = Object.keys(item).filter(key => item[key as keyof AlintConfigItem] !== undefined)
 
   return item.ignores !== undefined && keys.every(key => key === 'ignore' || key === 'ignores' || key === 'name')

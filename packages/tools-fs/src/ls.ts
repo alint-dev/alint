@@ -20,12 +20,12 @@ export interface LsOptions extends IgnoreOptions {
 }
 
 export async function listDirectory(cwd: string, options: LsOptions = {}): Promise<string> {
-  const { candidate: dirPath } = await resolveContainedPath(cwd, options.path, 'Directory')
+  const { candidate: dirPath, realPath } = await resolveContainedPath(cwd, options.path, 'Directory')
   if (!(await stat(dirPath)).isDirectory())
     throw new Error(`Not a directory: ${relative(cwd, dirPath) || '.'}`)
 
   const matcher = createIgnoreMatcher(cwd, options)
-  if (await matcher.isIgnoredDirectory(dirPath))
+  if (await matcher.isIgnoredDirectory(dirPath) || (realPath !== dirPath && await matcher.isIgnoredDirectory(realPath)))
     return '(empty directory)'
 
   const limit = Math.max(1, Math.floor(options.limit ?? DEFAULT_LS_LIMIT))
@@ -52,9 +52,12 @@ export async function listDirectory(cwd: string, options: LsOptions = {}): Promi
       continue
 
     const isDir = entryStat.isDirectory()
+    const realEntryPath = realPath === dirPath
+      ? undefined
+      : join(realPath, name)
     if (isDir
-      ? await matcher.isIgnoredDirectory(fullPath)
-      : await matcher.isIgnoredFile(fullPath)) {
+      ? (await matcher.isIgnoredDirectory(fullPath) || (realEntryPath !== undefined && await matcher.isIgnoredDirectory(realEntryPath)))
+      : (await matcher.isIgnoredFile(fullPath) || (realEntryPath !== undefined && await matcher.isIgnoredFile(realEntryPath)))) {
       continue
     }
 
@@ -66,20 +69,20 @@ export async function listDirectory(cwd: string, options: LsOptions = {}): Promi
     const formatted = isDir
       ? `${name}/`
       : name
-    count++
     const added = Buffer.byteLength(formatted, 'utf8') + (results.length > 0
       ? 1
       : 0)
     if (outputBytes + added > maxBytes) {
       byteLimitReached = true
+      break
     }
-    else {
-      results.push(formatted)
-      outputBytes += added
-    }
+
+    count++
+    results.push(formatted)
+    outputBytes += added
   }
 
-  if (count === 0)
+  if (count === 0 && !byteLimitReached)
     return '(empty directory)'
 
   const notices: string[] = []

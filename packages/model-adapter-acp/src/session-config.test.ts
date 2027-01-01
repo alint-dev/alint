@@ -31,8 +31,8 @@ function booleanOption(id: string, currentValue: boolean): SessionConfigOption {
 function createConfigurableAgent(options: {
   initialConfigOptions?: SessionConfigOption[]
   legacyModels?: {
-    availableModels?: Array<{ modelId: string, name?: string }>
-    currentModelId?: string
+    availableModels?: Array<{ description?: null | string, modelId: string, name?: null | string }>
+    currentModelId?: null | string
   }
   onInitialize?: (params: unknown) => void
   onSetConfigOption?: (params: SetSessionConfigOptionRequest, current: SessionConfigOption[]) => SessionConfigOption[]
@@ -523,6 +523,24 @@ describe('aCP session model and configOptions selection', () => {
       models: [
         { id: 'legacy-a', name: 'Legacy A' },
         { id: 'legacy-b', name: 'Legacy B' },
+      ],
+    })
+
+    const legacyWithNullFields = createConfigurableAgent({
+      legacyModels: {
+        availableModels: [
+          { description: null, modelId: 'legacy-null-desc', name: 'Legacy Null Desc' },
+          { description: null, modelId: 'legacy-null-name', name: null },
+        ],
+        currentModelId: 'legacy-null-desc',
+      },
+    })
+    expect(await probeConnection({ agent: legacyWithNullFields.app, kind: 'agent-app' })).toEqual({
+      configOptions: [],
+      currentModelId: 'legacy-null-desc',
+      models: [
+        { id: 'legacy-null-desc', name: 'Legacy Null Desc' },
+        { id: 'legacy-null-name' },
       ],
     })
 

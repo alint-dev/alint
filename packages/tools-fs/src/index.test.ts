@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, symlink, truncate, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -11,10 +11,13 @@ import {
   DEFAULT_IGNORE_PATTERNS,
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_LINES,
+  findFiles,
   GREP_MAX_LINE_LENGTH,
   grepFiles,
+  listDirectory,
   listFiles,
   readFile,
+  resolveContainedPath,
 } from './index'
 
 async function createProject(options: { gitInit?: boolean } = {}): Promise<{ cwd: string, outsidePath: string }> {
@@ -353,5 +356,81 @@ describe('createTools', () => {
     // Explicit opt-out via gitignore: false still allows reading gitignored text files.
     const optOutRead = String(await readFile(cwd, 'data/local.txt', { gitignore: false }))
     expect(optOutRead).toContain('data NEEDLE')
+  })
+
+  it('enforces ignore rules across symlinks even when cwd is accessed through a symlink', async () => {
+    const { cwd } = await createProject({ gitInit: true })
+    const symlinkCwd = join(dirname(cwd), 'project-link')
+    await symlink(cwd, symlinkCwd)
+
+    await mkdir(join(cwd, 'secrets/nested/deep'), { recursive: true })
+    await writeFile(join(cwd, '.gitignore'), 'secrets/\n.env\n')
+    await writeFile(join(cwd, '.env'), 'SECRET=NEEDLE\n')
+    await writeFile(join(cwd, 'secrets/nested/deep/key.txt'), 'secret NEEDLE\n')
+    await writeFile(join(cwd, 'src/alpha/ignored-in-sub.txt'), 'sub NEEDLE\n')
+    await writeFile(join(cwd, 'src/alpha/.gitignore'), 'ignored-in-sub.txt\n')
+
+    await symlink(join(cwd, '.env'), join(cwd, 'src/env-alias.txt'))
+    await symlink(join(cwd, 'secrets'), join(cwd, 'src/secrets-alias'))
+    await symlink(join(cwd, 'src/alpha'), join(cwd, 'src/alpha-alias'))
+
+    // File symlink pointing to an ignored file must be blocked even through a symlinked cwd.
+    await expect(readFile(symlinkCwd, 'src/env-alias.txt')).rejects.toThrow(/ignored/i)
+    expect(await grepFiles(symlinkCwd, 'NEEDLE', { path: 'src/env-alias.txt' })).toBe('No matches found')
+
+    // Directory symlink pointing to an ignored directory must be blocked across ls, find, and grep.
+    expect(await listDirectory(symlinkCwd, { path: 'src/secrets-alias' })).toBe('(empty directory)')
+    expect(await findFiles(symlinkCwd, '**/*', { path: 'src/secrets-alias' })).toBe('No files found matching pattern')
+    expect(await grepFiles(symlinkCwd, 'NEEDLE', { path: 'src/secrets-alias' })).toBe('No matches found')
+
+    // Directory symlink pointing to a non-ignored directory must still enforce ignore rules on its children.
+    expect(await listDirectory(symlinkCwd, { path: 'src/alpha-alias' })).not.toContain('ignored-in-sub.txt')
+    expect(await findFiles(symlinkCwd, '**/*.txt', { path: 'src/alpha-alias' })).not.toContain('ignored-in-sub.txt')
+    expect(await grepFiles(symlinkCwd, 'NEEDLE', { path: 'src/alpha-alias' })).not.toContain('ignored-in-sub.txt')
+
+    // Subdirectories under an ignored directory pattern must also be ignored by ls.
+    expect(await listDirectory(cwd, {
+      extraIgnore: ['secrets/'],
+      gitignore: false,
+      path: 'secrets/nested',
+    })).toBe('(empty directory)')
+  })
+
+  it('preserves missing trailing path segments in resolveContainedPath', async () => {
+    const { cwd } = await createProject()
+    const realRoot = await realpath(cwd)
+
+    const singleMissing = await resolveContainedPath(cwd, 'src/missing.ts')
+    expect(singleMissing.realPath).toBe(join(realRoot, 'src/missing.ts'))
+
+    const deepMissing = await resolveContainedPath(cwd, 'missing/deep/file.ts')
+    expect(deepMissing.realPath).toBe(join(realRoot, 'missing/deep/file.ts'))
+  })
+
+  it('stops emitting entries once maxBytes is reached in ls, find, and grep', async () => {
+    const { cwd } = await createProject()
+    await mkdir(join(cwd, 'bytes'), { recursive: true })
+    await writeFile(join(cwd, 'bytes/a.txt'), 'a\n')
+    await writeFile(join(cwd, 'bytes/b-very-long-filename-exceeding-budget.txt'), 'b\n')
+    await writeFile(join(cwd, 'bytes/c.txt'), 'c\n')
+
+    const lsOut = await listDirectory(cwd, { maxBytes: 12, path: 'bytes' })
+    expect(lsOut).toContain('a.txt')
+    expect(lsOut).not.toContain('c.txt')
+    expect(lsOut).toContain('12B limit reached')
+
+    const findOut = await findFiles(cwd, '*.txt', { maxBytes: 24, path: 'bytes' })
+    expect(findOut).toContain('bytes/a.txt')
+    expect(findOut).not.toContain('bytes/c.txt')
+    expect(findOut).toContain('24B limit reached')
+
+    await writeFile(join(cwd, 'bytes/ctx.txt'), `NEEDLE ${'x'.repeat(40)}\nok\n`)
+    const grepOut = await grepFiles(cwd, 'NEEDLE', {
+      context: 1,
+      maxBytes: 30,
+      path: 'bytes/ctx.txt',
+    })
+    expect(grepOut).not.toContain('bytes/ctx.txt-2- ok')
+    expect(grepOut).toContain('30B limit reached')
   })
 })

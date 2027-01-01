@@ -6,7 +6,7 @@ import type { IgnoreOptions } from './ignore'
 import { Buffer } from 'node:buffer'
 import { open, stat } from 'node:fs/promises'
 
-import { relative } from 'pathe'
+import { join, relative } from 'pathe'
 
 import { assertRelativePattern, BINARY_SNIFF_BYTES, createIgnoreMatcher, isBinaryBuffer, resolveContainedPath } from './ignore'
 import { matchesGlobPattern, walkFiles } from './list'
@@ -53,6 +53,9 @@ export async function grepFiles(cwd: string, pattern: string, options: GrepOptio
   let linesTruncated = false
 
   const pushLine = (relPath: string, lineNumber: number, raw: string, isMatch: boolean) => {
+    if (byteLimitReached)
+      return
+
     const { text, wasTruncated } = truncateLine(raw.replace(/\r$/, ''))
     if (wasTruncated)
       linesTruncated = true
@@ -71,7 +74,7 @@ export async function grepFiles(cwd: string, pattern: string, options: GrepOptio
     outputBytes += added
   }
 
-  const searchFile = async (filePath: string) => {
+  const searchFile = async (filePath: string, relPath: string) => {
     let fileStat
     try {
       fileStat = await stat(filePath)
@@ -107,11 +110,14 @@ export async function grepFiles(cwd: string, pattern: string, options: GrepOptio
     if (matched.length === 0)
       return
 
-    const relPath = relative(cwd, filePath)
     const matchSet = new Set(matched)
     const emitted = new Set<number>()
     for (const idx of matched) {
+      if (byteLimitReached)
+        break
       for (let i = Math.max(0, idx - context); i <= Math.min(lines.length - 1, idx + context); i++) {
+        if (byteLimitReached)
+          break
         if (emitted.has(i))
           continue
         emitted.add(i)
@@ -122,9 +128,9 @@ export async function grepFiles(cwd: string, pattern: string, options: GrepOptio
 
   if (info.isFile()) {
     if (!await matcher.isIgnoredFile(searchPath) && (realPath === searchPath || !await matcher.isIgnoredFile(realPath)))
-      await searchFile(searchPath)
+      await searchFile(searchPath, relative(cwd, searchPath))
   }
-  else if (info.isDirectory() && !await matcher.isIgnoredDirectory(searchPath)) {
+  else if (info.isDirectory() && !await matcher.isIgnoredDirectory(searchPath) && (realPath === searchPath || !await matcher.isIgnoredDirectory(realPath))) {
     const negated = options.glob?.startsWith('!') ?? false
     const rawGlob = options.glob
       ? (negated
@@ -132,18 +138,22 @@ export async function grepFiles(cwd: string, pattern: string, options: GrepOptio
           : options.glob)
       : undefined
 
-    for await (const filePath of walkFiles(searchPath, { cwd, matcher })) {
-      if (matchLimitReached)
+    for await (const filePath of walkFiles(realPath, { cwd, matcher })) {
+      if (matchLimitReached || byteLimitReached)
         break
+      const relFromSearch = relative(realPath, filePath)
+      const displayFullPath = join(searchPath, relFromSearch)
+      if (realPath !== searchPath && await matcher.isIgnoredFile(displayFullPath))
+        continue
       if (rawGlob) {
-        const hit = matchesGlobPattern(relative(searchPath, filePath), rawGlob)
+        const hit = matchesGlobPattern(relFromSearch, rawGlob)
         if (negated
           ? hit
           : !hit) {
           continue
         }
       }
-      await searchFile(filePath)
+      await searchFile(filePath, relative(cwd, displayFullPath))
     }
   }
 
