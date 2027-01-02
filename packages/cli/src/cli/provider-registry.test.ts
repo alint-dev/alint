@@ -77,6 +77,28 @@ describe('probeModels', () => {
     )
   })
 
+  it('probes the BF16.ai models endpoint with configured headers', async () => {
+    const fetchModels = vi.fn(async (_url: string, _init: RequestInit) => Response.json({
+      data: [
+        { id: 'bf16/auto:coding' },
+        { id: 'deepseek/deepseek-v4.1-flash-uncensored' },
+      ],
+    }))
+    vi.stubGlobal('fetch', fetchModels)
+
+    const models = await probeModels('https://api.bf16.ai/v1', {
+      Authorization: 'Bearer secret',
+    })
+
+    expect(models).toEqual(['bf16/auto:coding', 'deepseek/deepseek-v4.1-flash-uncensored'])
+    expect(fetchModels).toHaveBeenCalledExactlyOnceWith(
+      'https://api.bf16.ai/v1/models',
+      {
+        headers: { Authorization: 'Bearer secret' },
+      },
+    )
+  })
+
   it.each([
     { body: null, label: 'null' },
     { body: [], label: 'an array body' },
@@ -379,6 +401,27 @@ describe('resolveProviderBenchmarkConcurrency', () => {
       cliproxyapi: 4,
       custom: 7,
       openrouter: 20,
+    })
+  })
+
+  it('uses the registry benchmark concurrency default for BF16.ai', () => {
+    const bf16Config = {
+      providers: [
+        {
+          endpoint: 'https://api.bf16.ai/v1',
+          id: 'bf16',
+          models: [],
+          type: 'openai-compatible' as const,
+        },
+      ],
+      version: 1 as const,
+    }
+
+    expect(resolveProviderBenchmarkConcurrency(bf16Config)).toEqual({
+      bf16: 2,
+    })
+    expect(resolveProviderBenchmarkConcurrency(bf16Config, ['bf16=8'])).toEqual({
+      bf16: 8,
     })
   })
 

@@ -398,6 +398,44 @@ describe('runProviderEditor', () => {
     })
   })
 
+  it('creates a BF16.ai provider from its built-in setup source defaults', async () => {
+    const promptPort = createPromptPort({
+      endpoint: vi.fn(async initialValue => submitted(initialValue ?? '')),
+      headerInput: vi.fn(async () => submitted('Authorization=Bearer secret')),
+      probe: vi.fn(async () => ['deepseek/deepseek-v4.1-flash-uncensored']),
+    })
+
+    const result = await runProviderEditor({
+      config: { providers: [], version: 1 },
+      io,
+      mode: 'create',
+      source: findProviderSetupSource('bf16')!,
+    }, promptPort)
+
+    expect(promptPort.endpoint).toHaveBeenCalledWith('https://api.bf16.ai/v1')
+    expect(promptPort.providerId).toHaveBeenCalledWith('bf16', true)
+    expect(promptPort.retainedHeaders).toHaveBeenCalledWith([], [])
+    expect(promptPort.probe).toHaveBeenCalledWith('https://api.bf16.ai/v1', {
+      Authorization: 'Bearer secret',
+    })
+    expect(result).toMatchObject({
+      provider: {
+        endpoint: 'https://api.bf16.ai/v1',
+        headers: {
+          Authorization: 'Bearer secret',
+        },
+        id: 'bf16',
+        models: [
+          {
+            id: 'deepseek/deepseek-v4.1-flash-uncensored',
+            name: 'deepseek/deepseek-v4.1-flash-uncensored',
+          },
+        ],
+      },
+      status: 'confirmed',
+    })
+  })
+
   it('derives the create provider id and offers scoped-config defaults from a provisional config', async () => {
     const promptPort = createPromptPort({
       defaultAction: vi.fn(async () => submitted<'selectAnother'>('selectAnother')),

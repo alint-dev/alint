@@ -56,7 +56,7 @@ export interface OpenAICompatibleProviderSetupSource {
   probeModels: boolean
   /** Model list that needs no credentials, read in place of `<endpoint>/models`. */
   publicModelsUrl?: string
-  value: 'cerebras' | 'cliProxyApi' | 'custom' | 'groq' | 'manual' | 'ollama' | 'openrouter' | 'trustedRouter'
+  value: 'bf16' | 'cerebras' | 'cliProxyApi' | 'custom' | 'groq' | 'manual' | 'ollama' | 'openrouter' | 'trustedRouter'
 }
 
 export type ProviderSetupSource = AcpProviderSetupSource | OpenAICompatibleProviderSetupSource
@@ -128,6 +128,15 @@ export const providerSetupSources: ProviderSetupSource[] = [
     label: 'Groq',
     probeModels: true,
     value: 'groq',
+  },
+  {
+    benchmarkConcurrency: 2,
+    defaultEndpoint: 'https://api.bf16.ai/v1',
+    defaultProviderId: 'bf16',
+    kind: 'openai-compatible',
+    label: 'BF16.ai',
+    probeModels: true,
+    value: 'bf16',
   },
   {
     benchmarkConcurrency: 2,

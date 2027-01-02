@@ -168,6 +168,23 @@ alint setup -N \
 
 </details>
 
+<details>
+<summary>BF16.ai</summary>
+
+Create an API key following the [BF16.ai API keys guide](https://bf16.ai/docs/api-keys). Any model from its [public model list](https://api.bf16.ai/v1/models) works as `--provider-model`.
+
+```bash
+export BF16_API_KEY="sk-bf16-v1-..."
+
+alint setup -N \
+  --provider-id bf16 \
+  --provider-endpoint https://api.bf16.ai/v1 \
+  --provider-header "Authorization=Bearer $BF16_API_KEY" \
+  --provider-model deepseek/deepseek-v4.1-flash-uncensored
+```
+
+</details>
+
 ### Run alint
 
 Run the CLI against files or directories:
