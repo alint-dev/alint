@@ -78,8 +78,7 @@ export function resolveModel(
   }
 
   const satisfyingCandidates = candidates.filter(({ model }) =>
-    satisfiesHardRequirements(model, options.requirement),
-  )
+    satisfiesHardRequirements(model, options.requirement))
 
   const candidate = preferSize(satisfyingCandidates, options.requirement)
 
@@ -102,8 +101,7 @@ function duplicateDefinitionError(identity: string): Error {
 
 function flattenModels(registry: SetupConfig): ModelCandidate[] {
   return registry.providers.flatMap(provider =>
-    provider.models.map(model => ({ model, provider })),
-  )
+    provider.models.map(model => ({ model, provider })))
 }
 
 function matchesRequest(candidate: ModelCandidate, request: string): boolean {
@@ -114,8 +112,7 @@ function matchesRequest(candidate: ModelCandidate, request: string): boolean {
   ].filter((name): name is string => name !== undefined)
 
   return names.some(name =>
-    name === request || `${candidate.provider.id}/${name}` === request,
-  )
+    name === request || `${candidate.provider.id}/${name}` === request)
 }
 
 function preferSize(
@@ -140,8 +137,7 @@ function satisfiesHardRequirements(
   if (
     requirement.capabilities !== undefined
     && !requirement.capabilities.every(capability =>
-      (model.capabilities ?? []).includes(capability),
-    )
+      (model.capabilities ?? []).includes(capability))
   ) {
     return false
   }

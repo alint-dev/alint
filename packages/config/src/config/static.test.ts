@@ -327,8 +327,7 @@ describe('static config parsing', () => {
         {
           configFile: '/repo/alint.config.toml',
         },
-      ),
-    ).toThrow('Static TOML config must use [[config.group]].')
+      )).toThrow('Static TOML config must use [[config.group]].')
   })
 
   it('rejects non-array config.group', () => {
@@ -344,7 +343,6 @@ describe('static config parsing', () => {
         {
           configFile: '/repo/alint.config.yaml',
         },
-      ),
-    ).toThrow('Static config field "config.group" must be an array.')
+      )).toThrow('Static config field "config.group" must be an array.')
   })
 })

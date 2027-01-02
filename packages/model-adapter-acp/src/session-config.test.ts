@@ -224,6 +224,7 @@ describe('aCP session model and configOptions selection', () => {
       clientCapabilities: {
         session: {
           configOptions: { boolean: {} },
+          tokenUsage: {},
         },
       },
     })

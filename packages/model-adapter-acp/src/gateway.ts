@@ -1,7 +1,5 @@
-// NOTICE: `@agentclientprotocol/sdk` 2.x moved `Usage` and `PromptResponse.usage` out of the stable
-// schema; they only exist on the `/unstable` entrypoint. The gateway reports ACP token usage back
-// as OpenAI usage, so it has to speak the unstable surface. Move back to the root import once
-// usage is part of the stable protocol.
+// NOTICE: ACP token_usage updates and the capability that enables them are still experimental.
+// https://agentclientprotocol.com/rfds/token-usage
 import type {
   AgentApp,
   ClientApp,
@@ -18,7 +16,7 @@ import process from 'node:process'
 
 import { client, methods, PROTOCOL_VERSION } from '@agentclientprotocol/sdk/unstable'
 import { errorMessageFrom } from '@moeru/std/error'
-import { defineEventHandler, getRouterParam, H3 } from 'h3'
+import { defineHandler, getRouterParam, H3 } from 'h3'
 import { serve } from 'h3/node'
 import { array, boolean, literal, looseObject, number, object, optional, record, safeParse, string, union, unknown } from 'valibot'
 
@@ -43,9 +41,9 @@ export interface GatewayModel {
   openConnection: () => GatewayModelConnection | Promise<GatewayModelConnection>
 }
 
-export type GatewayModelConnection
-  = | { agent: AgentApp, kind: 'agent-app' }
-    | { dispose?: () => Promise<void> | void, kind: 'stream', stream: Stream }
+export type GatewayModelConnection =
+  | { agent: AgentApp, kind: 'agent-app' }
+  | { dispose?: () => Promise<void> | void, kind: 'stream', stream: Stream }
 
 export interface GatewayOptions {
   continuationTtlMs?: number
@@ -72,16 +70,16 @@ interface ChatCompletionRequest {
   tools: OpenAIFunctionTool[]
 }
 
-type CompletionOutput
-  = | { call: PendingToolCall, type: 'tool-call' }
-    | { stopReason: StopReason, type: 'completion', usage?: null | Usage }
-    | { text: string, type: 'text-delta' }
+type CompletionOutput =
+  | { call: PendingToolCall, type: 'tool-call' }
+  | { stopReason: StopReason, type: 'completion', usage?: null | Usage }
+  | { text: string, type: 'text-delta' }
 
-type ToolChoice
-  = | 'auto'
-    | 'none'
-    | 'required'
-    | { function: { name: string }, type: 'function' }
+type ToolChoice =
+  | 'auto'
+  | 'none'
+  | 'required'
+  | { function: { name: string }, type: 'function' }
 
 interface ToolResultMessage {
   content: string
@@ -434,15 +432,14 @@ class CompletionTurn {
       this.#assertActive()
       await connectWith(acpClient, connection, async (context) => {
         await context.request(methods.agent.initialize, {
-          clientCapabilities: Object.values(model.configOptions ?? {}).some(value => typeof value === 'boolean')
-            ? {
-                session: {
-                  configOptions: {
-                    boolean: {},
-                  },
-                },
-              }
-            : {},
+          clientCapabilities: {
+            session: {
+              configOptions: Object.values(model.configOptions ?? {}).some(value => typeof value === 'boolean')
+                ? { boolean: {} }
+                : undefined,
+              tokenUsage: {},
+            },
+          },
           clientInfo: { name: 'alint-model-adapter-acp', version: '0.3.2' },
           protocolVersion: PROTOCOL_VERSION,
         })
@@ -467,6 +464,8 @@ class CompletionTurn {
           })
           this.#assertActive()
           this.#sessionReady.resolve()
+          // Each token_usage update covers new calls, including calls before a tool-choice retry.
+          let usage: undefined | Usage
           for (let attempt = 0; attempt < 2; attempt += 1) {
             const callCountBeforePrompt = this.#toolCallCount
             this.#deferredText = requiresTool(request.toolChoice)
@@ -497,9 +496,18 @@ class CompletionTurn {
                 this.#outputs.push({
                   stopReason: message.stopReason,
                   type: 'completion',
-                  usage: message.response.usage,
+                  usage,
                 })
                 return
+              }
+
+              if (message.update.sessionUpdate === 'token_usage') {
+                const delta = message.update.usage
+                usage = {
+                  inputTokens: (usage?.inputTokens ?? 0) + (delta.inputTokens ?? 0),
+                  outputTokens: (usage?.outputTokens ?? 0) + (delta.outputTokens ?? 0),
+                  totalTokens: (usage?.totalTokens ?? 0) + delta.totalTokens,
+                }
               }
 
               if (message.update.sessionUpdate === 'agent_message_chunk' && message.update.content.type === 'text') {
@@ -543,7 +551,7 @@ export function createGateway(options: GatewayOptions): GatewayApp {
     : undefined
   const app = new H3()
 
-  app.get('/v1/models', defineEventHandler(() => ({
+  app.get('/v1/models', defineHandler(() => ({
     data: options.models.map(model => ({
       created: 0,
       id: model.id,
@@ -553,7 +561,7 @@ export function createGateway(options: GatewayOptions): GatewayApp {
     object: 'list',
   })))
 
-  app.all('/_alint/mcp/:bridgeId', defineEventHandler(async (event) => {
+  app.all('/_alint/mcp/:bridgeId', defineHandler(async (event) => {
     const bridge = bridges.get(getRouterParam(event, 'bridgeId') ?? '')
 
     if (!bridge || event.req.headers.get('authorization') !== `Bearer ${bridge.token}`) {
@@ -563,7 +571,7 @@ export function createGateway(options: GatewayOptions): GatewayApp {
     return bridge.handleRequest(event.req)
   }))
 
-  app.post('/v1/chat/completions', defineEventHandler(async (event) => {
+  app.post('/v1/chat/completions', defineHandler(async (event) => {
     const body = await event.req.json().catch(() => undefined) as unknown
     const request = chatCompletionRequest(body)
 

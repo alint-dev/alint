@@ -41,9 +41,9 @@ export interface RunSession {
 
 export type SessionRunOptions = SessionRunSettings & SessionTargetSelection
 
-export type SessionTargetSelection
-  = | { inputs?: never, targets: LintTargets }
-    | { inputs?: string[], targets?: never }
+export type SessionTargetSelection =
+  | { inputs?: never, targets: LintTargets }
+  | { inputs?: string[], targets?: never }
 
 interface SessionRunSettings {
   cacheOnly?: boolean

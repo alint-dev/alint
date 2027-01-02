@@ -136,14 +136,14 @@ export interface SourceMetadataObject {
   readonly [key: string]: SourceMetadataValue
 }
 
-export type SourceMetadataValue
-  = | boolean
-    | null
-    | number
-    | readonly SourceMetadataValue[]
-    | SourceMetadataObject
-    | SourceRange
-    | string
+export type SourceMetadataValue =
+  | boolean
+  | null
+  | number
+  | readonly SourceMetadataValue[]
+  | SourceMetadataObject
+  | SourceRange
+  | string
 
 export interface SourcePosition {
   column: number

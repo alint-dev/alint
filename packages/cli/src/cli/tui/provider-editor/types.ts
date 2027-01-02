@@ -45,12 +45,12 @@ export interface ProviderEditorPromptPort {
   retainedHeaders: (headerNames: string[], initialValues: string[]) => Promise<ProviderEditorPromptResult<string[]>>
 }
 
-export type ProviderEditorPromptResult<T>
-  = | { status: 'back' }
-    | { status: 'cancelled' }
-    | { status: 'submitted', value: T }
+export type ProviderEditorPromptResult<T> =
+  | { status: 'back' }
+  | { status: 'cancelled' }
+  | { status: 'submitted', value: T }
 
-export type ProviderEditorResult
-  = | { defaultAliasTarget?: DefaultAliasTarget, provider: ProviderDefinition, status: 'confirmed' }
-    | { status: 'back' }
-    | { status: 'cancelled' }
+export type ProviderEditorResult =
+  | { defaultAliasTarget?: DefaultAliasTarget, provider: ProviderDefinition, status: 'confirmed' }
+  | { status: 'back' }
+  | { status: 'cancelled' }

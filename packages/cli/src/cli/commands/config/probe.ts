@@ -21,9 +21,9 @@ export interface ProbeOptions {
   providerHeader?: string | string[]
 }
 
-export type ProbeTarget
-  = | { args: string[], command: string, cwd: string, env: NodeJS.ProcessEnv, kind: 'acp' }
-    | { endpoint: string, headers: Record<string, string>, kind: 'openai-compatible' }
+export type ProbeTarget =
+  | { args: string[], command: string, cwd: string, env: NodeJS.ProcessEnv, kind: 'acp' }
+  | { endpoint: string, headers: Record<string, string>, kind: 'openai-compatible' }
 
 export const probeCommandOptions = [
   { description: 'Provider endpoint', flags: '--endpoint <url>' },

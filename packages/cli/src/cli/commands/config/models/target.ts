@@ -4,13 +4,13 @@ import type {
   SetupModelDefinition,
 } from '@alint-js/config'
 
-export type ExactModelTargetResult
-  = | { candidates: Array<{ modelId: string, providerId: string }>, status: 'ambiguous' }
-    | { model: SetupModelDefinition, provider: ProviderDefinition, status: 'found' }
-    | { modelId: string, provider?: ProviderDefinition, status: 'missing' }
-    | { providerId: string, status: 'duplicate-provider' }
-    | { providerId: string, status: 'unknown-provider' }
-    | { qualifiedProviderId: string, requestedProviderId: string, status: 'conflict' }
+export type ExactModelTargetResult =
+  | { candidates: Array<{ modelId: string, providerId: string }>, status: 'ambiguous' }
+  | { model: SetupModelDefinition, provider: ProviderDefinition, status: 'found' }
+  | { modelId: string, provider?: ProviderDefinition, status: 'missing' }
+  | { providerId: string, status: 'duplicate-provider' }
+  | { providerId: string, status: 'unknown-provider' }
+  | { qualifiedProviderId: string, requestedProviderId: string, status: 'conflict' }
 
 export function resolveExactModelTarget(
   config: SetupConfig,
@@ -63,13 +63,11 @@ export function resolveExactModelTarget(
     ? selectedProviders
     : config.providers
   const matchingProviders = searchedProviders.filter(provider =>
-    provider.models.some(model => model.id === modelId),
-  )
+    provider.models.some(model => model.id === modelId))
 
   if (selectedProviders.length === 0) {
     const duplicateProvider = matchingProviders.find(provider =>
-      config.providers.filter(candidate => candidate.id === provider.id).length > 1,
-    )
+      config.providers.filter(candidate => candidate.id === provider.id).length > 1)
 
     if (duplicateProvider !== undefined) {
       return { providerId: duplicateProvider.id, status: 'duplicate-provider' }

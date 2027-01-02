@@ -1,5 +1,5 @@
-export type StopGateEnvelope
-  = | StopGateEnvelopeBase & {
+export type StopGateEnvelope =
+  | StopGateEnvelopeBase & {
     findingsHash: string
     reportPath: string
     status: 'errors' | 'warnings'

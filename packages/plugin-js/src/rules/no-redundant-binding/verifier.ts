@@ -82,8 +82,7 @@ export function acceptedVerificationDecisions(decisions: readonly VerificationDe
     .filter(decision =>
       (decision.initializer === 'identifier' || decision.initializer === 'static-member-access')
       && decision.boundary === 'none'
-      && decision.safeSubstitution,
-    )
+      && decision.safeSubstitution)
     .map(decision => ({
       confidence: decision.confidence,
       line: decision.line,

@@ -7,7 +7,7 @@ import { gzip } from 'node:zlib'
 
 import tar from 'tar-stream'
 
-import { createApp, defineEventHandler, serve, setResponseHeader, setResponseStatus } from 'h3/node'
+import { defineHandler, H3, serve } from 'h3/node'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { loadAlintConfig } from '../config/load'
@@ -75,18 +75,18 @@ describe('static plugin installation', () => {
     let metadataRequests = 0
     let tarballRequests = 0
 
-    const app = createApp()
+    const app = new H3()
 
-    app.get('/@alint-js%2fplugin-python', defineEventHandler((event) => {
+    app.get('/@alint-js%2fplugin-python', defineHandler((event) => {
       const host = event.req.headers.get('host')
 
       if (host === null) {
-        setResponseStatus(event, 400)
+        event.res.status = 400
         return 'missing host'
       }
 
       metadataRequests += 1
-      setResponseHeader(event, 'content-type', 'application/json')
+      event.res.headers.set('content-type', 'application/json')
       return {
         versions: {
           '0.3.1': {
@@ -101,14 +101,14 @@ describe('static plugin installation', () => {
       }
     }))
 
-    app.get('/plugin-python-0.3.1.tgz', defineEventHandler((event) => {
+    app.get('/plugin-python-0.3.1.tgz', defineHandler((event) => {
       tarballRequests += 1
-      setResponseHeader(event, 'content-type', 'application/octet-stream')
+      event.res.headers.set('content-type', 'application/octet-stream')
       return tarball
     }))
 
-    app.all('/**', defineEventHandler((event) => {
-      setResponseStatus(event, 404)
+    app.all('/**', defineHandler((event) => {
+      event.res.status = 404
       return 'not found'
     }))
 

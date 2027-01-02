@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -155,7 +155,7 @@ function config(): string {
 }
 
 async function createRepository(configSource = config()): Promise<TestIo> {
-  const cwd = await mkdtemp(join(tmpdir(), 'alint-dirty-'))
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'alint-dirty-')))
   const configHome = await mkdtemp(join(tmpdir(), 'alint-dirty-config-'))
   const io: TestIo = {
     cwd,

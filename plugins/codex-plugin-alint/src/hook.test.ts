@@ -12,17 +12,17 @@ const bundledHook = fileURLToPath(new URL('../dist/stop-gate.mjs', import.meta.u
 const bundledLauncher = fileURLToPath(new URL('../dist/stop-gate-launcher.mjs', import.meta.url))
 const hookManifest = fileURLToPath(new URL('../hooks/hooks.json', import.meta.url))
 
-type RepositoryActivation
-  = | 'config-empty'
-    | 'config-stderr-exit-one'
-    | 'disabled'
-    | 'enabled'
-    | 'enabled-all'
-    | 'enabled-errors'
-    | 'enabled-errors-exit-one'
-    | 'enabled-silent-exit-one'
-    | 'enabled-stderr-exit-one'
-    | 'none'
+type RepositoryActivation =
+  | 'config-empty'
+  | 'config-stderr-exit-one'
+  | 'disabled'
+  | 'enabled'
+  | 'enabled-all'
+  | 'enabled-errors'
+  | 'enabled-errors-exit-one'
+  | 'enabled-silent-exit-one'
+  | 'enabled-stderr-exit-one'
+  | 'none'
 
 describe('bundled Stop hook', () => {
   it('uses the supported command-string hook schema', async () => {

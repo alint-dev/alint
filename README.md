@@ -679,6 +679,7 @@ export const checkFunctionRule = defineRule({
       })
     },
   }),
+  languages: ['javascript', 'typescript'],
 })
 ```
 

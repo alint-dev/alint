@@ -171,8 +171,7 @@ function matchesDirGlob(rel: string, patterns: readonly string[]): boolean {
   return patterns.some(p =>
     minimatch(rel, p, globOpts)
     || minimatch(`${rel}/`, p, globOpts)
-    || minimatch(`${rel}/__alint__`, p, globOpts),
-  )
+    || minimatch(`${rel}/__alint__`, p, globOpts))
 }
 
 async function resolveExistingRealpath(target: string): Promise<string> {

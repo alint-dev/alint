@@ -11,10 +11,10 @@ const PLAIN_TEXT = 'plaintext'
  * A rule's `languages` declaration reduced to the three cases the run acts on, so the dispatch path
  * never re-reads the three shapes an author may write.
  */
-export type ResolvedRuleLanguages
-  = | { ids: readonly string[], kind: 'list', skipMissing: boolean }
-    | { kind: 'any' }
-    | { kind: 'off' }
+export type ResolvedRuleLanguages =
+  | { ids: readonly string[], kind: 'list', skipMissing: boolean }
+  | { kind: 'any' }
+  | { kind: 'off' }
 
 /**
  * Whether a rule reads this target.

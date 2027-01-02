@@ -3171,8 +3171,7 @@ export default [
       expect(state.maxActive).toBe(3)
       const frames = io.stderrText.split(/\r\u001B\[K(?:\r\u001B\[1A\u001B\[K)*/u)
       expect(frames.some(frame =>
-        frame.includes('3 more running') && frame.includes('3 concurrency'),
-      )).toBe(true)
+        frame.includes('3 more running') && frame.includes('3 concurrency'))).toBe(true)
       expect(io.stderrText).toContain('[handler]')
       expect(exitCode).toBe(2)
     }

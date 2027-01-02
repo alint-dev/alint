@@ -1213,7 +1213,7 @@ describe('folderSession run concurrency', () => {
       const first = folder.runExplicit({})
       const second = folder.runExplicit({})
 
-      await new Promise(resolve => setTimeout(resolve, 20))
+      await vi.waitFor(() => expect(runAlint).toHaveBeenCalledTimes(1))
       releaseFirst()
       await Promise.all([first, second])
 
@@ -1243,7 +1243,7 @@ describe('folderSession run concurrency', () => {
 
     try {
       const explicit = folder.runExplicit({})
-      await new Promise(resolve => setTimeout(resolve, 20))
+      await vi.waitFor(() => expect(runAlint).toHaveBeenCalledTimes(1))
 
       await folder.refreshFromCache()
 

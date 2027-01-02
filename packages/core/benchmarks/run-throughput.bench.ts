@@ -125,8 +125,7 @@ beforeAll(async () => {
     ...smallFixtures,
     ...semanticFixtures,
   ].map(fixture =>
-    writeFile(join(root, fixture.path), fixture.text),
-  ))
+    writeFile(join(root, fixture.path), fixture.text)))
   smallFiles = smallFixtures.map(fixture => join(root, fixture.path))
   semanticFiles = semanticFixtures.map(fixture => join(root, fixture.path))
 
