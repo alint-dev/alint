@@ -1,12 +1,13 @@
 import { Buffer } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, symlink, truncate, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
 import {
+  createIgnoreMatcher,
   createTools,
   DEFAULT_IGNORE_PATTERNS,
   DEFAULT_MAX_BYTES,
@@ -310,6 +311,50 @@ describe('createTools', () => {
 
     await expect(readFile(cwd, 'src/small.bin')).rejects.toThrow(/binary file/i)
     await expect(readFile(cwd, 'src/huge.db')).rejects.toThrow(/binary file/i)
+  })
+
+  // https://github.com/alint-dev/alint/issues/95
+  it('uses local ignore rules inside a linked worktree (Issue #95)', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'alint-worktree-'))
+    const linked = join(root, '.claude/worktrees/wt')
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: root })
+      await writeFile(join(root, '.gitignore'), '.claude/worktrees/\n')
+      execFileSync('git', ['add', '.gitignore'], { cwd: root })
+      execFileSync('git', [
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.com',
+        '-c',
+        'commit.gpgSign=false',
+        'commit',
+        '-qm',
+        'initial',
+      ], { cwd: root })
+      execFileSync('git', [
+        'worktree',
+        'add',
+        '-q',
+        '--detach',
+        linked,
+      ], { cwd: root })
+      await writeFile(join(root, '.git/info/exclude'), 'shared.ts\n')
+      await writeFile(join(linked, '.gitignore'), 'generated/\n')
+      await mkdir(join(linked, 'src'))
+      await writeFile(join(linked, 'src/.gitignore'), '*.ts\n!important.ts\n')
+
+      const matcher = createIgnoreMatcher(linked)
+      expect(await matcher.isIgnoredDirectory(linked)).toBe(false)
+      expect(await matcher.isIgnoredDirectory(join(linked, 'src'))).toBe(false)
+      expect(await matcher.isIgnoredDirectory(join(linked, 'generated'))).toBe(true)
+      expect(await matcher.isIgnoredFile(join(linked, 'shared.ts'))).toBe(true)
+      expect(await matcher.isIgnoredFile(join(linked, 'src/generated.ts'))).toBe(true)
+      expect(await matcher.isIgnoredFile(join(linked, 'src/important.ts'))).toBe(false)
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
   })
 
   // https://github.com/alint-dev/alint/issues/113
