@@ -171,6 +171,22 @@ export async function findLintTargets(options: FindFilesOptions): Promise<LintTa
   }
 }
 
+export async function isGitignoredDirectory(gitignore: Gitignore | undefined, cwd: string, path: string): Promise<boolean> {
+  if (!gitignore)
+    return false
+
+  // NOTICE: For a directory with a trailing slash, `gitignore-fs@2.2.5/src/index.ts:163-168`
+  // starts at the parent. At the checkout root, this can apply rules from another repository.
+  // Keep normal pruning for child directories, including nested checkouts.
+  if (path === resolve(cwd)) {
+    const marker = await statPath(resolve(path, '.git'))
+    if (marker?.isFile() || marker?.isDirectory())
+      return false
+  }
+
+  return gitignore.ignores(`${path}/`)
+}
+
 /** Returns undefined when nothing is at the path. `ENOTDIR` means a parent in the path is a file. */
 export async function statPath(path: string): Promise<Stats | undefined> {
   try {
@@ -380,7 +396,7 @@ async function shouldPruneDirectory(path: string, options: WalkFilesOptions): Pr
     return true
   }
 
-  return await options.gitignore?.ignores(`${path}/`) === true
+  return isGitignoredDirectory(options.gitignore, options.cwd, path)
 }
 
 /**

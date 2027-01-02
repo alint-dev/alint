@@ -1555,6 +1555,17 @@ export default [{ name: 'source', ignore: { gitignore: ${gitignore} }, language:
     expect(await inspectConfig(io, 'generated')).toBe('directory: generated\nignored: yes\nmatched:\nlanguage: <inferred>\nrules:\n')
   })
 
+  // https://github.com/alint-dev/alint/issues/95
+  it('applies parent ignore rules to the working directory outside Git (Issue #95)', async () => {
+    const io = await createTestIo()
+    await writeFile(join(io.cwd, '.gitignore'), 'generated/\n')
+    io.cwd = join(io.cwd, 'generated')
+    await mkdir(io.cwd)
+    await writeFile(join(io.cwd, 'alint.config.ts'), 'export default [{ ignore: { gitignore: true } }]')
+
+    expect(await inspectConfig(io, '.')).toContain('ignored: yes\n')
+  })
+
   it('prints inferred language for config inspect when language is unset', async () => {
     const io = await createTestIo()
     await writeFile(join(io.cwd, 'alint.config.ts'), `
@@ -2622,14 +2633,14 @@ export default [
         throwOnError: true,
       })
     }
-    async function planned(cwd: string, input: string): Promise<number> {
+    async function planned(cwd: string, ...inputs: string[]): Promise<number> {
       io.cwd = cwd
       io.stdoutText = ''
       io.stderrText = ''
       expect(await executeCli([
         'node',
         'alint',
-        input,
+        ...inputs,
         '--format',
         'json',
         '--cache-only',
@@ -2691,6 +2702,16 @@ export default [
       expect(ignoredFile).toBe(0)
       expect(linkedIgnored).toBe(0)
       expect(linkedFile).toBe(mainFile)
+
+      await writeFile(join(linked, '.gitignore'), 'ignored.ts\nalint.config.ts\n')
+      await mkdir(join(linked, 'src'))
+      await writeFile(join(linked, 'src/.gitignore'), '*.ts\n!important.ts\n')
+      await writeFile(join(linked, 'src/important.ts'), 'export function important() {}\n')
+      await writeFile(join(linked, 'src/generated.ts'), 'export function generated() {}\n')
+      expect(await planned(linked, '--dirty')).toBe(mainFile)
+      expect(await planned(linked, 'src')).toBe(mainFile)
+      expect(await planned(linked)).toBe(mainFile * 2)
+      expect(await inspectConfig(io, '.')).toContain('ignored: no\n')
     }
     finally {
       await rm(root, { force: true, recursive: true })
