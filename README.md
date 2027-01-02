@@ -155,6 +155,23 @@ alint setup -N \
 </details>
 
 <details>
+<summary>MartLLM</summary>
+
+Create a key in [MartLLM](https://martllm.com/signup?ref=agent:alint&next=/dashboard/keys). Any model from its [public model list](https://api.martllm.com/v1/models) works as `--provider-model`.
+
+```bash
+export MARTLLM_API_KEY="mart_..."
+
+alint setup -N \
+  --provider-endpoint https://api.martllm.com/v1 \
+  --provider-header "Authorization=Bearer $MARTLLM_API_KEY" \
+  --provider-header "X-Title=alint" \
+  --provider-model google/gemini-3.5-flash
+```
+
+</details>
+
+<details>
 <summary>OpenAI</summary>
 
 ```bash

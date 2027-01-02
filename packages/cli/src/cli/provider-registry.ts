@@ -56,7 +56,7 @@ export interface OpenAICompatibleProviderSetupSource {
   probeModels: boolean
   /** Model list that needs no credentials, read in place of `<endpoint>/models`. */
   publicModelsUrl?: string
-  value: 'cerebras' | 'cliProxyApi' | 'custom' | 'groq' | 'manual' | 'ollama' | 'openrouter' | 'trustedRouter'
+  value: 'cerebras' | 'cliProxyApi' | 'custom' | 'groq' | 'manual' | 'martllm' | 'ollama' | 'openrouter' | 'trustedRouter'
 }
 
 export type ProviderSetupSource = AcpProviderSetupSource | OpenAICompatibleProviderSetupSource
@@ -110,6 +110,17 @@ export const providerSetupSources: ProviderSetupSource[] = [
     // and would all start selected in the model prompt.
     publicModelsUrl: 'https://api.trustedrouter.com/v1/models?output_modalities=text',
     value: 'trustedRouter',
+  },
+  {
+    benchmarkConcurrency: 2,
+    defaultEndpoint: 'https://api.martllm.com/v1',
+    // MartLLM names the calling app in its request logs from X-Title.
+    defaultHeaders: { 'X-Title': 'alint' },
+    defaultProviderId: 'martllm',
+    kind: 'openai-compatible',
+    label: 'MartLLM',
+    probeModels: true,
+    value: 'martllm',
   },
   {
     benchmarkConcurrency: 2,
