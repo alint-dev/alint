@@ -53,10 +53,12 @@ export interface OpenAICompatibleProviderSetupSource {
   defaultProviderId?: string
   kind: 'openai-compatible'
   label: string
+  /** Keep only listed models whose `type` has this value. */
+  modelType?: string
   probeModels: boolean
   /** Model list that needs no credentials, read in place of `<endpoint>/models`. */
   publicModelsUrl?: string
-  value: 'cerebras' | 'cliProxyApi' | 'custom' | 'groq' | 'manual' | 'ollama' | 'openrouter' | 'trustedRouter'
+  value: 'aiapiNetwork' | 'cerebras' | 'cliProxyApi' | 'custom' | 'groq' | 'manual' | 'ollama' | 'openrouter' | 'trustedRouter'
 }
 
 export type ProviderSetupSource = AcpProviderSetupSource | OpenAICompatibleProviderSetupSource
@@ -110,6 +112,17 @@ export const providerSetupSources: ProviderSetupSource[] = [
     // and would all start selected in the model prompt.
     publicModelsUrl: 'https://api.trustedrouter.com/v1/models?output_modalities=text',
     value: 'trustedRouter',
+  },
+  {
+    benchmarkConcurrency: 2,
+    defaultEndpoint: 'https://api.aiapi.network/v1',
+    defaultProviderId: 'aiapi-network',
+    kind: 'openai-compatible',
+    label: 'AI API (aiapi.network)',
+    // The list also has image, audio, video, and embedding models, which cannot lint.
+    modelType: 'text',
+    probeModels: true,
+    value: 'aiapiNetwork',
   },
   {
     benchmarkConcurrency: 2,
@@ -560,7 +573,8 @@ export function parseHeaderList(headers: string[]): Record<string, string> | und
 }
 
 export async function probeModels(endpoint: string, headers: Record<string, string> = {}): Promise<string[]> {
-  const publicModelsUrl = findProviderSetupSourceByEndpoint(endpoint)?.publicModelsUrl
+  const source = findProviderSetupSourceByEndpoint(endpoint)
+  const publicModelsUrl = source?.publicModelsUrl
   const modelsUrl = publicModelsUrl ?? buildModelsUrl(endpoint)
   // Configured headers carry the API key, so a public list is read without them.
   const requestHeaders = publicModelsUrl === undefined
@@ -577,7 +591,9 @@ export async function probeModels(endpoint: string, headers: Record<string, stri
     throw new TypeError('Expected OpenAI-compatible models response with data array.')
   }
 
-  return body.data.map(model => model.id)
+  return body.data
+    .filter(model => source?.modelType === undefined || model.type === source.modelType)
+    .map(model => model.id)
 }
 
 export function resolveProviderBenchmarkConcurrency(

@@ -155,6 +155,22 @@ alint setup -N \
 </details>
 
 <details>
+<summary>AI API (aiapi.network)</summary>
+
+Create a key at [aiapi.network/keys](https://aiapi.network/keys). Interactive setup reads the models of your key from the endpoint.
+
+```bash
+export AI_API_KEY="aiapi_..."
+
+alint setup -N \
+  --provider-endpoint https://api.aiapi.network/v1 \
+  --provider-header "Authorization=Bearer $AI_API_KEY" \
+  --provider-model deepseek-v4.1-flash
+```
+
+</details>
+
+<details>
 <summary>OpenAI</summary>
 
 ```bash
