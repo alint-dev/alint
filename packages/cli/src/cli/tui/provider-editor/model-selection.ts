@@ -76,8 +76,7 @@ export function createDefaultModelCandidates(
       model,
       provider,
       value: createDefaultModelCandidateValue(provider.id, model.id),
-    })),
-  )
+    })))
 
   const addCandidate = (candidate: typeof allModels[number] | undefined): void => {
     if (candidate === undefined || seen.has(candidate.value)) {
@@ -99,8 +98,7 @@ export function createDefaultModelCandidates(
 
   for (const modelId of newModelIds) {
     addCandidate(allModels.find(candidate =>
-      candidate.provider.id === newProviderId && candidate.model.id === modelId,
-    ))
+      candidate.provider.id === newProviderId && candidate.model.id === modelId))
   }
 
   for (const candidate of allModels) {

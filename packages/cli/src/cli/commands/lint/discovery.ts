@@ -189,8 +189,7 @@ function collectGlobalIgnorePatterns(config: AlintConfig): string[] {
   return normalizeConfig(config).flatMap(item =>
     isGlobalIgnoreItem(item)
       ? [...item.ignores]
-      : [],
-  )
+      : [])
 }
 
 function getGlobParent(input: string): string {
@@ -230,8 +229,7 @@ function matchesIgnoredDirectory(relativePath: string, patterns: readonly string
   return patterns.some(pattern =>
     minimatch(relativePath, pattern, minimatchOptions)
     || minimatch(`${relativePath}/`, pattern, minimatchOptions)
-    || minimatch(`${relativePath}/__alint__`, pattern, minimatchOptions),
-  )
+    || minimatch(`${relativePath}/__alint__`, pattern, minimatchOptions))
 }
 
 function normalizeGlobPattern(cwd: string, pattern: string): string {

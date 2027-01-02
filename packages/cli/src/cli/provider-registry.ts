@@ -248,8 +248,7 @@ export function findModels(config: SetupConfig, request: string): FlattenedModel
       .filter((name): name is string => name !== undefined)
 
     return names.some(name =>
-      name === request || `${candidate.provider.id}/${name}` === request,
-    )
+      name === request || `${candidate.provider.id}/${name}` === request)
   })
 }
 
@@ -265,14 +264,12 @@ export function findProviderSetupSourceByEndpoint(endpoint: string | URL): OpenA
   return providerSetupSources.find((source): source is OpenAICompatibleProviderSetupSource =>
     source.kind === 'openai-compatible'
     && source.defaultEndpoint !== undefined
-    && new URL(source.defaultEndpoint).toString() === normalizedEndpoint,
-  )
+    && new URL(source.defaultEndpoint).toString() === normalizedEndpoint)
 }
 
 export function flattenModels(config: SetupConfig): FlattenedModel[] {
   return config.providers.flatMap(provider =>
-    provider.models.map(model => ({ model, provider })),
-  )
+    provider.models.map(model => ({ model, provider })))
 }
 
 export function formatAmbiguousModels(request: string, candidates: FlattenedModel[]): string {

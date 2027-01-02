@@ -17,6 +17,5 @@ export function matchesRuleFilter(
 ): boolean {
   return patterns.some(pattern =>
     minimatch(rule.id, pattern, minimatchOptions)
-    || minimatch(rule.localId, pattern, minimatchOptions),
-  )
+    || minimatch(rule.localId, pattern, minimatchOptions))
 }

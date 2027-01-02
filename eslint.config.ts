@@ -1,4 +1,4 @@
-import { defineConfig } from '@moeru/eslint-config'
+import { defineConfig, GLOB_ASTRO, GLOB_SRC, GLOB_SVELTE, GLOB_VUE } from '@moeru/eslint-config'
 
 export default defineConfig({
   masknet: false,
@@ -6,7 +6,8 @@ export default defineConfig({
   preferArrow: false,
   sonarjs: false,
   sortPackageJsonScripts: false,
-  typescript: true,
+  // Keep syntax linting separate from the per-package typecheck. The preset now resolves true to the root tsconfig.
+  typescript: { tsconfigPath: '' },
   unocss: false,
   vue: true,
 }, {
@@ -83,6 +84,12 @@ export default defineConfig({
     ],
   },
 }, {
+  files: [
+    GLOB_SRC,
+    GLOB_ASTRO,
+    GLOB_SVELTE,
+    GLOB_VUE,
+  ],
   ignores: [
     '**/*.md',
   ],

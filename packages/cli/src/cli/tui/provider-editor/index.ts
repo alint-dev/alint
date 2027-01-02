@@ -179,8 +179,7 @@ export async function runProviderEditor(
         ? optionIds
         : optionIds.filter(modelId =>
             draft.selectedModelIds?.includes(modelId) === true
-            || !draft.modelOptionIds?.includes(modelId),
-          )
+            || !draft.modelOptionIds?.includes(modelId))
       draft.modelOptionIds = optionIds
       const selectedModels = options.length === 0
         ? await prompts.manualModels()
@@ -214,8 +213,7 @@ export async function runProviderEditor(
 
       const removesCurrentDefault = existingProvider?.models.some(model =>
         model.aliases?.includes('default') === true
-        && !draft.selectedModelIds?.includes(model.id),
-      ) === true
+        && !draft.selectedModelIds?.includes(model.id)) === true
       step = defaultAction.value === 'selectAnother' || (defaultAction.value === 'no' && removesCurrentDefault)
         ? 'defaultModel'
         : 'confirm'

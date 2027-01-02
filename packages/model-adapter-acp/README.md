@@ -23,6 +23,9 @@ The MCP bridge uses a random route and bearer token for each completion turn. Wh
 gateway address is not loopback, configure `mcpBaseUrl`; request Host headers are not trusted to
 choose the authenticated MCP destination.
 
+The gateway requests ACP `session.tokenUsage` and sums `token_usage` updates across model calls.
+If the agent sends no updates, the final response omits usage.
+
 ACP has no equivalent for OpenAI `temperature`, and final ACP usage is unavailable while a
 deferred tool call is pending. Use `onCompatibilityDiagnostic` to observe those cases. Pending
 tool-call responses report zero usage because xsAI requires the OpenAI `usage` object.

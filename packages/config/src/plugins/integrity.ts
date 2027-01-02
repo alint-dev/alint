@@ -44,8 +44,7 @@ export function parseIntegrity(integrity: string, specifier: string): {
     }))
 
   const strongestAlgorithm = SUPPORTED_INTEGRITY_ALGORITHMS.find(algorithm =>
-    tokens.some(token => token.algorithm === algorithm),
-  )
+    tokens.some(token => token.algorithm === algorithm))
 
   if (strongestAlgorithm === undefined) {
     throw new Error(`Unsupported npm integrity format for "${specifier}": "${integrity}".`)

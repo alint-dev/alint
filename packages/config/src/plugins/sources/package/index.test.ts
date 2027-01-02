@@ -8,7 +8,7 @@ import { gzip } from 'node:zlib'
 
 import tar from 'tar-stream'
 
-import { createApp, defineEventHandler, serve, setResponseHeader, setResponseStatus } from 'h3/node'
+import { defineHandler, H3, serve } from 'h3/node'
 import { join } from 'pathe'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -60,10 +60,10 @@ describe('plugin package resolution', () => {
 
   async function startRegistry(value: Buffer, digest: null | string = integrity(value)) {
     let requests = 0
-    const app = createApp()
-    app.get('/@alint-js%2fplugin-python', defineEventHandler((event) => {
+    const app = new H3()
+    app.get('/@alint-js%2fplugin-python', defineHandler((event) => {
       const host = event.req.headers.get('host')!
-      setResponseHeader(event, 'content-type', 'application/json')
+      event.res.headers.set('content-type', 'application/json')
       return {
         versions: {
           '0.3.1': {
@@ -77,13 +77,13 @@ describe('plugin package resolution', () => {
         },
       }
     }))
-    app.get('/plugin.tgz', defineEventHandler((event) => {
+    app.get('/plugin.tgz', defineHandler((event) => {
       requests += 1
-      setResponseHeader(event, 'content-type', 'application/octet-stream')
+      event.res.headers.set('content-type', 'application/octet-stream')
       return value
     }))
-    app.all('/**', defineEventHandler((event) => {
-      setResponseStatus(event, 404)
+    app.all('/**', defineHandler((event) => {
+      event.res.status = 404
       return 'not found'
     }))
     const server = await serve(app, { hostname: '127.0.0.1', port: 0, silent: true }).ready()

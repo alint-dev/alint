@@ -15,10 +15,10 @@ import { decisionCacheFor, helpersIn, repoIndexFor } from '../../repo'
 import { readSimplicitySettings } from '../shared/settings'
 import { buildNeedlessHelperPrompt, needlessHelperPrompt } from './prompt'
 
-export type FindingResolution
-  = | { helper: IndexedHelper, outcome: 'resolved' }
-    | { outcome: 'ambiguous' }
-    | { outcome: 'unknown' }
+export type FindingResolution =
+  | { helper: IndexedHelper, outcome: 'resolved' }
+  | { outcome: 'ambiguous' }
+  | { outcome: 'unknown' }
 
 interface ResolvedFinding {
   helper: IndexedHelper

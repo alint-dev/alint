@@ -196,11 +196,10 @@ describe('aCP OpenAI gateway', () => {
           id: 'reviewer',
           name: 'Review Agent',
           openConnection: () => ({
-            agent: textAgent('Streaming text.', [], {
-              inputTokens: 12,
-              outputTokens: 3,
-              totalTokens: 15,
-            }),
+            agent: textAgent('Streaming text.', [], [
+              { inputTokens: 5, outputTokens: 2, totalTokens: 7 },
+              { inputTokens: 7, outputTokens: 1, totalTokens: 8 },
+            ]),
             kind: 'agent-app',
           }),
         },
@@ -228,6 +227,8 @@ describe('aCP OpenAI gateway', () => {
     expect(response.headers.get('content-type')).toContain('text/event-stream')
     expect(body).toContain('"content":"Streaming text."')
     expect(body).toContain('"prompt_tokens":12')
+    expect(body).toContain('"completion_tokens":3')
+    expect(body).toContain('"total_tokens":15')
     expect(body).toContain('data: [DONE]')
   })
 
@@ -1024,7 +1025,7 @@ function structuredAgent(): AgentApp {
 function textAgent(
   text: string,
   prompts: ContentBlock[][],
-  usage?: Usage,
+  updates: Usage[] = [],
   stopReason: StopReason = 'end_turn',
 ): AgentApp {
   return agent({ name: 'test-agent' })
@@ -1044,7 +1045,13 @@ function textAgent(
           sessionUpdate: 'agent_message_chunk',
         },
       })
-      return { stopReason, usage }
+      for (const usage of updates) {
+        await client.notify(methods.client.session.update, {
+          sessionId: params.sessionId,
+          update: { sessionUpdate: 'token_usage', usage },
+        })
+      }
+      return { stopReason }
     })
 }
 

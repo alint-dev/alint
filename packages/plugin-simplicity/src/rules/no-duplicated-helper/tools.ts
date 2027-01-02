@@ -129,8 +129,7 @@ function createListHelpersTool(index: RepoIndex): AgentTool {
       const matched = index.helpers.filter(helper =>
         (!directory || helper.id.startsWith(directory))
         && (!language || helper.language === language)
-        && (!nameContains || helper.name.toLowerCase().includes(nameContains.toLowerCase())),
-      )
+        && (!nameContains || helper.name.toLowerCase().includes(nameContains.toLowerCase())))
 
       if (matched.length === 0) {
         return 'No helper matched. Try a broader filter, or drop one.'
@@ -254,8 +253,7 @@ function createSearchHelperBodiesTool(index: RepoIndex): AgentTool {
       const needle = query.toLowerCase()
       const matched = index.helpers.filter(helper =>
         (!language || helper.language === language)
-        && helper.body.toLowerCase().includes(needle),
-      )
+        && helper.body.toLowerCase().includes(needle))
 
       if (matched.length === 0) {
         return `No helper body contains "${query}". Try a shorter or more distinctive fragment.`

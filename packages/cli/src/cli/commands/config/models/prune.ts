@@ -75,8 +75,7 @@ export async function runPruneModelsCommand(
   }
 
   const duplicateProviderId = providers.find((provider, providerIndex) =>
-    providers.findIndex(candidate => candidate.id === provider.id) !== providerIndex,
-  )?.id
+    providers.findIndex(candidate => candidate.id === provider.id) !== providerIndex)?.id
 
   if (duplicateProviderId !== undefined) {
     context.io.stderr.write([
@@ -136,8 +135,7 @@ export async function runPruneModelsCommand(
   context.io.stdout.write([
     'Models to prune:',
     ...plans.flatMap(plan => plan.removedModels.map(model =>
-      `  ${escapeLineValue(plan.provider.id)}/${escapeLineValue(model.id)}`,
-    )),
+      `  ${escapeLineValue(plan.provider.id)}/${escapeLineValue(model.id)}`)),
     '',
   ].join('\n'))
 

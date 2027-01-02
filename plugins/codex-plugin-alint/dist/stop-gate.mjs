@@ -9,9 +9,10 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream/promises";
 import { PassThrough } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import readline from "node:readline";
 import { randomUUID } from "node:crypto";
-// ../../node_modules/.pnpm/@moeru+std@0.1.0-beta.20/node_modules/@moeru/std/dist/error/index.js
+// ../../node_modules/.pnpm/@moeru+std@0.1.0-beta.22/node_modules/@moeru/std/dist/error/index.js
 const isError = (err) => {
 	if ("isError" in Error && Error.isError(new DOMException())) return Error.isError(err);
 	if (err === null || typeof err !== "object" && typeof err !== "function") return false;
@@ -26,7 +27,7 @@ const isErrorLike = (err) => {
 };
 const errorMessageFrom = (err) => isErrorLike(err) ? err.message : err == null ? void 0 : String(err);
 // src/fatal-diagnostic.ts
-const budgetBytes = 10485760;
+const budgetBytes = 0xa00000;
 const directory = join(tmpdir(), "alint-stop-gate", "fatal");
 const terminalPunctuation = /[.!?]$/u;
 const truncationMarker = "\nNOTICE: fatal diagnostic truncated to fit the 10 MiB budget.\n";
@@ -157,7 +158,7 @@ function updateState(state, now, patch) {
 		updatedAt: now.toISOString()
 	};
 }
-// ../../node_modules/.pnpm/tinyexec@1.3.1/node_modules/tinyexec/dist/main.mjs
+// ../../node_modules/.pnpm/tinyexec@1.6.0/node_modules/tinyexec/dist/main.mjs
 const isPathLikePattern = /^path$/i;
 const defaultEnvPathInfo = {
 	key: "PATH",
@@ -178,7 +179,7 @@ function getPathFromEnv(env) {
 function addNodeBinToPath(cwd, path) {
 	const parts = path.value.split(delimiter);
 	const nodeBinPaths = [];
-	let currentPath = typeof cwd === "string" ? cwd : fileURLToPath(cwd, { windows: false });
+	let currentPath = typeof cwd === "string" ? cwd : fileURLToPath(cwd);
 	let lastPath;
 	do {
 		nodeBinPaths.push(resolve(currentPath, "node_modules", ".bin"));
@@ -192,9 +193,9 @@ function addNodeBinToPath(cwd, path) {
 		value: newPath
 	};
 }
-function computeEnv(cwd, env, nodePath = true) {
+function computeEnv(cwd, env, nodePath = true, inheritEnv = true) {
 	const envWithDefault = {
-		...process.env,
+		...inheritEnv ? process.env : {},
 		...env
 	};
 	if (!nodePath) return envWithDefault;
@@ -205,16 +206,30 @@ function computeEnv(cwd, env, nodePath = true) {
 const combineStreams = (streams) => {
 	let streamCount = streams.length;
 	const combined = new PassThrough();
+	if (streamCount === 0) {
+		combined.end();
+		return combined;
+	}
 	const maybeEmitEnd = () => {
 		if (--streamCount === 0) combined.end();
 	};
 	for (const stream of streams) pipeline(stream, combined, { end: false }).then(maybeEmitEnd).catch(maybeEmitEnd);
 	return combined;
 };
-const metaCharsRegExp = /([()\][%!^"`<>&|;, *?])/g;
+async function readStream(stream) {
+	let output = "";
+	const decoder = new StringDecoder();
+	try {
+		for await (const chunk of stream) output += typeof chunk === "string" ? chunk : decoder.write(chunk);
+		output += decoder.end();
+	} catch {}
+	return output;
+}
+const metaCharsRegExp = /([()\][!^"`<>&|;, *?])/g;
+const escapePercent = (str) => str.replace(/%/g, "%%cd:~,%");
 const shebangRegExp = /^#!\s*(.+)/;
 const isWindowsExecutableRegExp = /\.(?:com|exe)$/i;
-const isNodeModulesCmdRegExp = /node_modules[\\/]\.bin[\\/][^\\/]+\.cmd$/i;
+const isBatchFileRegExp = /\.(?:cmd|bat)$/i;
 const isWindows = process.platform === "win32";
 const defaultPathExt = [
 	".EXE",
@@ -263,20 +278,21 @@ function normalizeSpawnCommand(command, args = [], options = {}) {
 		file = resolveCommand(command, options);
 	}
 	if (file === null || !isWindowsExecutableRegExp.test(file)) {
-		const needsDoubleEscapeMetaChars = file !== null && isNodeModulesCmdRegExp.test(file);
-		command = normalize(command);
-		command = command.replace(metaCharsRegExp, "^$1");
+		const needsDoubleEscapeMetaChars = file !== null && isBatchFileRegExp.test(file);
+		command = normalize(file ?? command);
+		command = `"${escapePercent(command)}"`;
 		args = args.map((arg) => {
 			arg = arg.replace(/(?=(\\+?)?)\1"/g, "$1$1\\\"");
 			arg = arg.replace(/(?=(\\+?)?)\1$/, "$1$1");
 			arg = `"${arg}"`;
 			arg = arg.replace(metaCharsRegExp, "^$1");
 			if (needsDoubleEscapeMetaChars) arg = arg.replace(metaCharsRegExp, "^$1");
-			return arg;
+			return escapePercent(arg);
 		});
 		args = [
 			"/d",
 			"/s",
+			"/v:off",
 			"/c",
 			`"${[command, ...args].join(" ")}"`
 		];
@@ -297,7 +313,8 @@ function normalizeSpawnCommand(command, args = [], options = {}) {
 * Handles things like traversing PATH and adding extensions from PATHEXT
 */
 function resolveCommand(command, options) {
-	const cwd$3 = (options.cwd ?? cwd()).toString();
+	const optionCwd = options.cwd ?? cwd();
+	const cwd$3 = typeof optionCwd === "string" ? optionCwd : fileURLToPath(optionCwd);
 	const env = options.env ?? process.env;
 	const PATH = getPathFromEnv(env).value;
 	const pathEnv = command.includes("/") || command.includes("\\") ? [""] : [cwd$3, ...PATH.split(delimiter)];
@@ -305,7 +322,7 @@ function resolveCommand(command, options) {
 	if (command.includes(".") && pathExt[0] !== "") pathExt = ["", ...pathExt];
 	for (const extensions of [pathExt, noPathExt]) for (const path of pathEnv) {
 		const unquoted = path.startsWith("\"") && path.endsWith("\"") && path.length > 1 ? path.slice(1, -1) : path;
-		const dest = resolve(cwd$3, unquoted, command);
+		const dest = resolve(cwd$3, unquoted, command).replace(/[. ]+$/, "");
 		for (const ext of extensions) {
 			const destWithExt = dest + ext;
 			try {
@@ -356,13 +373,6 @@ function combineSignals(signals) {
 	}
 	return controller.signal;
 }
-async function readStream(stream) {
-	let output = "";
-	try {
-		for await (const chunk of stream) output += chunk.toString();
-	} catch {}
-	return output;
-}
 var ExecProcess = class {
 	_process;
 	_aborted = false;
@@ -372,6 +382,7 @@ var ExecProcess = class {
 	_resolveClose;
 	_processClosed;
 	_thrownError;
+	_outputPromise;
 	get process() {
 		return this._process;
 	}
@@ -420,6 +431,8 @@ var ExecProcess = class {
 		const rl = readline.createInterface({ input: streamCombined });
 		for await (const chunk of rl) yield chunk.toString();
 		await this._processClosed;
+		const { stdin } = this._options;
+		if (stdin && typeof stdin !== "string") await stdin;
 		proc.removeAllListeners();
 		if (this._thrownError) throw this._thrownError;
 		if (this._options?.throwOnError && (this.exitCode !== 0 && this.exitCode !== void 0 || this.signalCode !== null)) throw new NonZeroExitError(this, void 0, this._command, this._args);
@@ -427,6 +440,7 @@ var ExecProcess = class {
 	async _waitForOutput() {
 		const proc = this._process;
 		if (!proc) throw new Error("No process was started");
+		if (this._options.stdin === void 0 && this._options.nodeOptions?.stdio === void 0 && proc.stdin && !proc.stdin.writableEnded) proc.stdin.end();
 		const [stdout, stderr] = await Promise.all([this._streamOut ? readStream(this._streamOut) : "", this._streamErr ? readStream(this._streamErr) : ""]);
 		await this._processClosed;
 		const { stdin } = this._options;
@@ -442,7 +456,8 @@ var ExecProcess = class {
 		return result;
 	}
 	then(onfulfilled, onrejected) {
-		return this._waitForOutput().then(onfulfilled, onrejected);
+		this._outputPromise ??= this._waitForOutput();
+		return this._outputPromise.then(onfulfilled, onrejected);
 	}
 	_streamOut;
 	_streamErr;
@@ -459,7 +474,7 @@ var ExecProcess = class {
 		if (options.signal !== void 0) signals.push(options.signal);
 		if (options.persist === true) nodeOptions.detached = true;
 		if (signals.length > 0) nodeOptions.signal = combineSignals(signals);
-		nodeOptions.env = computeEnv(cwd$1, nodeOptions.env, options.nodePath);
+		nodeOptions.env = computeEnv(cwd$1, nodeOptions.env, options.nodePath, options.inheritEnv);
 		const crossResult = normalizeSpawnCommand(this._command, this._args, nodeOptions);
 		const handle = spawn(crossResult.command, crossResult.args, crossResult.options);
 		if (handle.stderr) this._streamErr = handle.stderr;
@@ -469,12 +484,21 @@ var ExecProcess = class {
 		handle.once("close", this._onClose);
 		if (handle.stdin) {
 			const { stdin } = options;
+			handle.stdin.on("error", (err) => {
+				if (err.code !== "EPIPE" && err.code !== "EOF") this._thrownError = err;
+			});
 			if (typeof stdin === "string") handle.stdin.end(stdin);
-			else stdin?.process?.stdout?.pipe(handle.stdin);
+			else if (stdin) {
+				const source = stdin.process?.stdout;
+				if (source) source.pipe(handle.stdin);
+				else handle.stdin.end();
+			}
 		}
+		if (options.persist === true && !handle.stdin && !handle.stdout && !handle.stderr) handle.unref();
 	}
 	_resetState() {
 		this._aborted = false;
+		this._outputPromise = void 0;
 		this._processClosed = new Promise((resolve) => {
 			this._resolveClose = resolve;
 		});
@@ -671,7 +695,7 @@ function createLongTimeout(timeoutMs) {
 	let remainingMs = timeoutMs;
 	let timer;
 	const schedule = () => {
-		const delay = Math.min(remainingMs, 2147483647);
+		const delay = Math.min(remainingMs, 0x7fffffff);
 		timer = setTimeout(() => {
 			remainingMs -= delay;
 			if (remainingMs > 0) {

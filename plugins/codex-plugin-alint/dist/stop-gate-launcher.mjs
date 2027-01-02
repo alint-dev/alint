@@ -6,7 +6,7 @@ import { chmodSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync,
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-// ../../node_modules/.pnpm/@moeru+std@0.1.0-beta.20/node_modules/@moeru/std/dist/error/index.js
+// ../../node_modules/.pnpm/@moeru+std@0.1.0-beta.22/node_modules/@moeru/std/dist/error/index.js
 const isError = (err) => {
 	if ("isError" in Error && Error.isError(new DOMException())) return Error.isError(err);
 	if (err === null || typeof err !== "object" && typeof err !== "function") return false;
@@ -21,7 +21,7 @@ const isErrorLike = (err) => {
 };
 const errorMessageFrom = (err) => isErrorLike(err) ? err.message : err == null ? void 0 : String(err);
 // src/fatal-diagnostic.ts
-const budgetBytes = 10485760;
+const budgetBytes = 0xa00000;
 const directory = join(tmpdir(), "alint-stop-gate", "fatal");
 const terminalPunctuation = /[.!?]$/u;
 const truncationMarker = "\nNOTICE: fatal diagnostic truncated to fit the 10 MiB budget.\n";

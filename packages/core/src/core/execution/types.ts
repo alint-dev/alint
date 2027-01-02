@@ -76,9 +76,9 @@ export interface RuleTargetExecution {
   runtime: RuleRuntime
 }
 
-export type TerminalOutcome
-  = | { cache: 'hit', failure?: never, state: 'cached' }
-    | { cache: 'hit' | 'miss', failure: AlintRuleFailure, state: 'failed' }
-    | { cache: 'miss', failure?: never, state: 'cancelled' }
-    | { cache: 'miss', failure?: never, state: 'completed' }
-    | { cache: 'miss', failure?: never, state: 'skipped' }
+export type TerminalOutcome =
+  | { cache: 'hit', failure?: never, state: 'cached' }
+  | { cache: 'hit' | 'miss', failure: AlintRuleFailure, state: 'failed' }
+  | { cache: 'miss', failure?: never, state: 'cancelled' }
+  | { cache: 'miss', failure?: never, state: 'completed' }
+  | { cache: 'miss', failure?: never, state: 'skipped' }

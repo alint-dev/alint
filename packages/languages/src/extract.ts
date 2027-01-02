@@ -74,8 +74,7 @@ export async function extractTargets(file: SourceFile): Promise<SourceTarget[]> 
   const commentStarts = new Set(comments.map(range => range.start))
 
   const functionTargets = functionNodes.map(node =>
-    functionTarget(node, file, language, comments, commentStarts, renameable, binders),
-  )
+    functionTarget(node, file, language, comments, commentStarts, renameable, binders))
 
   return [
     fileTarget(file, calls),

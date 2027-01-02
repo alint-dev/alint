@@ -154,9 +154,9 @@ export type RuleCacheConfig = boolean | { level?: 'target' }
 
 export type RuleConfigEntry<
   Options extends readonly unknown[] = readonly [],
->
-  = | readonly [RuleSeverity, ...Partial<Options>]
-    | RuleSeverity
+> =
+  | readonly [RuleSeverity, ...Partial<Options>]
+  | RuleSeverity
 
 export interface RuleContext<
   Options extends readonly unknown[] = readonly [],
@@ -238,15 +238,15 @@ export interface RuleInferenceUsageRecord {
  * - `{ ids: string[], skipMissing?: boolean }` — the same scoping, but an unregistered id can be
  *   skipped instead of failing. For a plugin whose rules span languages a given user may not have installed.
  */
-export type RuleLanguages
-  = | 'any'
-    | readonly string[]
-    | {
-      /** Language ids this rule applies to. */
-      ids: readonly string[]
-      /** Whether to skip unregistered languages instead of failing. */
-      skipMissing?: boolean
-    }
+export type RuleLanguages =
+  | 'any'
+  | readonly string[]
+  | {
+    /** Language ids this rule applies to. */
+    ids: readonly string[]
+    /** Whether to skip unregistered languages instead of failing. */
+    skipMissing?: boolean
+  }
 
 export type RuleOptionsInput<OptionsSchema extends RuleOptionsSchema>
   = { readonly [Index in keyof OptionsSchema]: InferInput<OptionsSchema[Index]> }

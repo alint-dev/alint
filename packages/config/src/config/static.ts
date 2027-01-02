@@ -134,8 +134,7 @@ export async function toAlintConfig(
   const pluginCache = new Map<string, Promise<PluginDefinition>>()
 
   return Promise.all(config.groups.map(group =>
-    resolveStaticPlugins(group, options, pluginCache),
-  ))
+    resolveStaticPlugins(group, options, pluginCache)))
 }
 
 function assertStaticPluginsResolved(items: readonly StaticConfigItem[]): void {
@@ -173,8 +172,7 @@ function parseStaticConfigInputArray(
       ? parseStaticConfigInputArray(item, [...arrayStack, value])
       : [
           parseStaticConfigItem(item),
-        ],
-  )
+        ])
 }
 
 function parseStaticConfigItem(value: unknown): StaticConfigItem {

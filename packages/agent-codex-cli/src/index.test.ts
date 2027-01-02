@@ -39,6 +39,7 @@ describe('createCodexCliAdapter', () => {
           finalResponse: 'No findings.',
           items: [],
           usage: {
+            cache_write_input_tokens: 0,
             cached_input_tokens: 0,
             input_tokens: 10,
             output_tokens: 4,

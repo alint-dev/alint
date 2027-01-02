@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -209,7 +209,7 @@ interface RuntimeFailureReport {
 }
 
 async function createRepository(config: string, dirty = true): Promise<string> {
-  const cwd = await mkdtemp(join(tmpdir(), 'alint-stop-gate-command-'))
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'alint-stop-gate-command-')))
   await git(cwd, ['init'])
   await git(cwd, ['config', 'user.email', 'test@example.com'])
   await git(cwd, ['config', 'user.name', 'Test'])

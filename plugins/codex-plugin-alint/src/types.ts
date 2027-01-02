@@ -28,8 +28,8 @@ export interface SessionState {
   updatedAt: string
 }
 
-export type StopGateEnvelope
-  = | StopGateEnvelopeBase & {
+export type StopGateEnvelope =
+  | StopGateEnvelopeBase & {
     findingsHash: string
     reportPath: string
     status: 'errors' | 'warnings'

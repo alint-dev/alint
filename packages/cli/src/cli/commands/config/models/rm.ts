@@ -71,8 +71,7 @@ async function runRemoveModelCommand(
       `ambiguous model id "${escapeLineValue(request)}".`,
       'specify <provider>/<model-id> or pass --provider <provider-id>:',
       ...target.candidates.map(candidate =>
-        `  ${escapeLineValue(candidate.providerId)}/${escapeLineValue(candidate.modelId)}`,
-      ),
+        `  ${escapeLineValue(candidate.providerId)}/${escapeLineValue(candidate.modelId)}`),
       '',
     ].join('\n'))
     return 2

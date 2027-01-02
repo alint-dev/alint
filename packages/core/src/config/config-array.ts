@@ -253,8 +253,7 @@ function hasPositiveFilePattern(files: AlintConfigItem['files']): boolean {
   return files?.some(pattern =>
     isPatternList(pattern)
       ? pattern.some(isPositivePattern)
-      : isPositivePattern(pattern),
-  ) ?? false
+      : isPositivePattern(pattern)) ?? false
 }
 
 function isConfigArrayInput(input: AlintConfigInput): input is readonly AlintConfigInput[] {
@@ -413,8 +412,7 @@ function normalizeConfigItems(
   return input.flatMap(item =>
     isConfigArrayInput(item)
       ? normalizeConfigItems(item, [...arrayStack, input])
-      : [item],
-  )
+      : [item])
 }
 
 function resolveConfig(

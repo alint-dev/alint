@@ -103,8 +103,7 @@ function dispatchCommand(
 ): Promise<number> {
   const [subcommand, ...restArgs] = args
   const child = node.children?.find(item =>
-    item.name === subcommand || item.alias?.includes(subcommand ?? ''),
-  )
+    item.name === subcommand || item.alias?.includes(subcommand ?? ''))
 
   if (child) {
     return dispatchCommand(context, child, restArgs, options, [...path, child.name])
@@ -409,8 +408,7 @@ function resolveHelpPath(
     }
 
     const node = currentNodes.find(item =>
-      item.name === arg || item.alias?.includes(arg),
-    )
+      item.name === arg || item.alias?.includes(arg))
 
     if (!node) {
       break
@@ -431,8 +429,7 @@ function rewriteUsageSection(
   return sections.map(section =>
     section.title === 'Usage'
       ? { ...section, body: `  $ alint ${formatUsagePattern(path, node)}` }
-      : section,
-  )
+      : section)
 }
 
 function shouldSkipOptionValue(arg: string): boolean {
