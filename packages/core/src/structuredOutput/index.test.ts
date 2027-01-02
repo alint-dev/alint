@@ -5,7 +5,7 @@ import type { ResolvedModel } from '../models/types'
 
 import { createServer } from 'node:http'
 
-import { array, description, number, object, optional, picklist, pipe, string } from 'valibot'
+import { array, description, number, object, optional, picklist, pipe, strictObject, string } from 'valibot'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { formatOutputLanguageInstruction, formatSourceWithLineNumbers, generateStructured, InvalidStructuredOutputError, toolParametersFromSchema } from './index'
@@ -191,6 +191,121 @@ describe('generateStructured', () => {
     expect(result).toEqual(validPayload)
     expect(requests).toHaveLength(1)
     expect(requests[0].url).toBe('/v1/chat/completions')
+  })
+
+  // https://github.com/moeru-ai/airi/pull/3805
+  it('accepts a stringified findings array without retrying (moeru-ai/airi Issue #3805)', async () => {
+    responses.push({
+      body: toolCallCompletion({
+        findings: JSON.stringify(validPayload.findings),
+      }),
+    })
+
+    const result = await generateStructured({
+      ...createOptions(),
+      maxAttempts: 1,
+    })
+
+    expect(result).toEqual(validPayload)
+    expect(requests).toHaveLength(1)
+  })
+
+  it('decodes double-encoded tool arguments for an object schema', async () => {
+    responses.push({
+      body: toolCallCompletion(JSON.stringify(JSON.stringify(validPayload))),
+    })
+
+    expect(await generateStructured(createOptions())).toEqual(validPayload)
+    expect(requests).toHaveLength(1)
+  })
+
+  it('decodes double-encoded tool arguments for an array schema', async () => {
+    responses.push({
+      body: toolCallCompletion(JSON.stringify(JSON.stringify(validPayload.findings))),
+    })
+
+    const result = await generateStructured({
+      ...createOptions(),
+      schema: array(findingSchema),
+    })
+
+    expect(result).toEqual(validPayload.findings)
+    expect(requests).toHaveLength(1)
+  })
+
+  it('decodes nested containers while preserving JSON-looking message text', async () => {
+    const finding = { ...validPayload.findings[0], message: '[{"example":true}]' }
+    const schema = object({
+      reviews: array(object({
+        finding: findingSchema,
+        lines: array(number()),
+      })),
+    })
+    responses.push({
+      body: toolCallCompletion({
+        reviews: [
+          {
+            finding: JSON.stringify(finding),
+            lines: '[1, 2]',
+          },
+        ],
+      }),
+    })
+
+    const result = await generateStructured({
+      ...createOptions(),
+      schema,
+    })
+
+    expect(result.reviews[0].finding).toEqual(finding)
+    expect(result.reviews[0].lines).toEqual([1, 2])
+  })
+
+  it('keeps unexpected properties for strict validation after decoding', async () => {
+    const schema = object({
+      detail: strictObject({
+        line: number(),
+      }),
+    })
+    responses.push({
+      body: toolCallCompletion({ detail: '{"line":3,"extra":true}' }),
+    })
+
+    await expect(generateStructured({
+      ...createOptions(),
+      maxAttempts: 1,
+      schema,
+    }))
+      .rejects
+      .toThrow(InvalidStructuredOutputError)
+  })
+
+  it.each([
+    { error: 'Invalid JSON', findings: '[{' },
+    { error: 'Expected Array', findings: 42 },
+    { error: 'Expected Array', findings: 'null' },
+    { error: 'Expected Array', findings: '{}' },
+    {
+      error: 'Expected Array',
+      findings: JSON.stringify('[]'),
+    },
+    {
+      error: 'Expected number',
+      findings: JSON.stringify([
+        { ...validPayload.findings[0], line: '3' },
+      ]),
+    },
+  ])('rejects invalid findings $findings', async ({ error, findings }) => {
+    responses.push({
+      body: toolCallCompletion({ findings }),
+    })
+
+    await expect(generateStructured({
+      ...createOptions(),
+      maxAttempts: 1,
+    }))
+      .rejects
+      .toThrow(error)
   })
 
   // Regression test for https://github.com/moeru-ai/alint/issues/75
