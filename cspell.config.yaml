@@ -18,9 +18,11 @@ words:
   - Alint
   - alintcache
   - apeira
+  - bf16
   - bumpp
   - BYOA
   - Callees
+  - deepseek
   - docstrings
   - doctoc
   - dylink
